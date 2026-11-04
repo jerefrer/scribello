@@ -1,0 +1,5 @@
+# sherpa-onnx ships its Windows static library built against the static C
+# runtime (/MT). Link everything the same way, or MSVC refuses to mix it with
+# whisper.cpp's default dynamic runtime (LNK2038). cmake-rs follows this flag.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -69,6 +69,13 @@ jobs:
         run: cargo test --lib
         working-directory: src-tauri
 
+      # rust-cache can restore sherpa-onnx's download folder without its
+      # libraries; the build script then finds the folder and fails to link.
+      # Removing it makes the build script fetch a clean copy.
+      - name: Fresh sherpa-onnx prebuilt libraries
+        shell: bash
+        run: rm -rf "${CARGO_TARGET_DIR:-src-tauri/target}/sherpa-onnx-prebuilt"
+
       # Developer ID signing and notarization, only once the secrets exist;
       # until then the app keeps its ad-hoc signature.
       - name: macOS signing
