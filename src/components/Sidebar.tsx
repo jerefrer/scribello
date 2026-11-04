@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { BookOpen, Plus, Search, Settings as Gear, X } from "lucide-react";
+import { ArrowUpCircle, BookOpen, Plus, Search, Settings as Gear, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Meta, SearchHit } from "../lib/api";
 import { api, AUDIO_EXTENSIONS } from "../lib/api";
 import { humanDuration, shortDate } from "../lib/format";
 import { useI18n } from "../lib/i18n";
+import { useUpdater } from "../lib/updater";
 import { useApp } from "../state";
 import { Ring } from "./ui";
 
@@ -114,6 +115,7 @@ export function Sidebar() {
         ))}
       </div>
 
+      <UpdateReady busy={transcripts.some((m) => m.status === "running" || m.status === "queued")} />
       <div className="flex-none border-t border-line px-3 py-2.5">
         <button className={navItem(view.kind === "glossary")} onClick={() => setView({ kind: "glossary" })}>
           <BookOpen size={17} strokeWidth={1.8} />
@@ -125,6 +127,28 @@ export function Sidebar() {
         </button>
       </div>
     </aside>
+  );
+}
+
+/** Shown once an update has downloaded; restarting would cut a running transcription, so it waits. */
+function UpdateReady({ busy }: { busy: boolean }) {
+  const { t } = useI18n();
+  const { status, restart } = useUpdater();
+  if (status.kind !== "ready") return null;
+  return (
+    <div className="fade-in mx-3 mb-3 flex-none rounded-xl border border-accent/25 bg-accent-soft/60 p-3">
+      <div className="flex items-center gap-2 text-[13px] font-medium text-ink">
+        <ArrowUpCircle size={16} className="text-accent" />
+        {t("update.ready", { version: status.version })}
+      </div>
+      {busy ? (
+        <p className="mt-1 text-xs text-ink-soft">{t("update.afterJob")}</p>
+      ) : (
+        <button onClick={restart} className="mt-2 h-8 w-full rounded-lg bg-accent text-[13px] font-medium text-white hover:bg-accent-strong">
+          {t("update.restart")}
+        </button>
+      )}
+    </div>
   );
 }
 

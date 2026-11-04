@@ -58,6 +58,18 @@
       "minimumSystemVersion": "12.0",
       "signingIdentity": "-"
     },
-    "copyright": "© 2026 Jérémy Frère — MIT"
+    "copyright": "© 2026 Jérémy Frère — MIT",
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVBMkMzMDc1NDY1QzNCQzAKUldUQU8xeEdkVEFzV29ybGpTNzRVMnN5TEowNmk2aDZKWEJhMW1Yeit4VGpucEIxc2JBNHNSUmYK",
+      "endpoints": [
+        "https://github.com/jerefrer/scribello/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

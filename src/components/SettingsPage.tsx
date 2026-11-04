@@ -6,6 +6,7 @@ import { useApp } from "../state";
 import { gb, MODEL_SIZE } from "./Home";
 import { Button, Kbd, ProgressBar, Segmented, Select, Toggle } from "./ui";
 import { prettyAccelerator } from "../lib/shortcuts";
+import { useUpdater } from "../lib/updater";
 
 /** Convert a keyboard event to a Tauri accelerator, or null if it is not a valid global shortcut. */
 function toAccelerator(e: KeyboardEvent): string | null {
@@ -236,9 +237,44 @@ export function SettingsPage() {
               </div>
             </Row>
           </Section>
+
+          <AboutSection />
         </div>
       </div>
     </div>
+  );
+}
+
+function AboutSection() {
+  const { t } = useI18n();
+  const { version, status, checkNow, restart } = useUpdater();
+  const message =
+    status.kind === "checking"
+      ? t("settings.checking")
+      : status.kind === "upToDate"
+        ? t("settings.upToDate")
+        : status.kind === "downloading"
+          ? t("settings.downloading", { version: status.version })
+          : status.kind === "error"
+            ? t("settings.updateError")
+            : null;
+  return (
+    <Section title={t("settings.about")} hint={t("settings.updatesHint")}>
+      <Row label="Scribello" hint={version ? t("settings.version", { version }) : undefined}>
+        {status.kind === "ready" ? (
+          <Button size="sm" variant="primary" onClick={restart}>
+            {t("update.restart")}
+          </Button>
+        ) : (
+          <div className="flex items-center gap-3">
+            {message && <span className="text-[13px] text-muted">{message}</span>}
+            <Button size="sm" disabled={status.kind === "checking" || status.kind === "downloading"} onClick={() => checkNow(true)}>
+              {t("settings.checkUpdates")}
+            </Button>
+          </div>
+        )}
+      </Row>
+    </Section>
   );
 }
 

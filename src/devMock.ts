@@ -115,6 +115,8 @@ mockIPC((cmd, args) => {
       Object.assign(m, Object.fromEntries(Object.entries(a).filter(([k, v]) => k !== "id" && v != null)));
       return { ...m };
     }
+    case "plugin:app|version":
+      return "0.1.0";
     case "initial_files":
       return [];
     case "search_transcripts": {
