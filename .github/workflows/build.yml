@@ -18,8 +18,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # One universal installer for Apple Silicon and Intel Macs.
           - platform: macos-14
-            args: --bundles app,dmg
+            args: --target universal-apple-darwin --bundles app,dmg
           - platform: windows-latest
             args: --bundles nsis
           - platform: ubuntu-22.04
@@ -34,6 +35,8 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       # whisper.cpp's Vulkan shader build nests deep CMake folders; under the
       # default target dir MSBuild's file tracker exceeds the 260-char path limit.
@@ -106,6 +109,7 @@ jobs:
           fi
 
       - uses: tauri-apps/tauri-action@v0
+        id: tauri
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Signs the update bundles; the public half is in tauri.conf.json.
@@ -117,3 +121,25 @@ jobs:
           releaseName: Scribello ${{ github.ref_name }}
           releaseDraft: true
           includeUpdaterJson: true
+
+      # Copies with version-free names, so the website and README can link to
+      # releases/latest/download/<name>. The versioned files stay for the updater.
+      - name: Stable download names
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PATHS: ${{ steps.tauri.outputs.artifactPaths }}
+        run: |
+          echo "$PATHS" | jq -r '.[]' | while read -r f; do
+            f=$(cygpath -u "$f" 2>/dev/null || echo "$f")
+            case "$f" in
+              *.dmg) name=Scribello-macOS.dmg ;;
+              *-setup.exe) name=Scribello-Windows-setup.exe ;;
+              *.AppImage) name=Scribello-Linux.AppImage ;;
+              *.deb) name=Scribello-Linux.deb ;;
+              *) continue ;;
+            esac
+            cp "$f" "$RUNNER_TEMP/$name"
+            gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/$name" --clobber -R "$GITHUB_REPOSITORY"
+          done
