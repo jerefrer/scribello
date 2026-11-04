@@ -75,6 +75,28 @@ internet connection.
 > than the Mac version. Reports are welcome in the
 > [issues](https://github.com/jerefrer/scribello/issues).
 
+<details>
+<summary><strong>Windows says it “protected your PC”?</strong></summary>
+
+<br />
+
+Click **More info**, then **Run anyway**. Windows shows this for new apps
+that have not yet built a reputation with Microsoft. Scribello is open source
+and built in public by the [release workflow](.github/workflows/build.yml);
+the Mac version is signed and notarized by Apple.
+
+</details>
+
+<details>
+<summary><strong>Linux: the AppImage does not start?</strong></summary>
+
+<br />
+
+Make it executable once: right-click → Properties → Permissions → “Allow
+executing file as program”, or `chmod +x Scribello-Linux.AppImage`.
+
+</details>
+
 ## The glossary
 
 Speech recognition stumbles on proper names and specialist vocabulary.

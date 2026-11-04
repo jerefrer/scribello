@@ -185,7 +185,25 @@
     .platform .os { width: 26px; height: 26px; color: var(--ink); margin: 0 auto 12px; display: block; }
     .platform strong { display: block; font-size: 16px; }
     .platform span { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; }
+    .platform span span { display: inline; }
     .note { color: var(--muted); font-size: 13px; margin-top: 18px; }
+    .help { max-width: 620px; margin: 28px auto 0; text-align: left; display: grid; gap: 10px; }
+    .help details { background: var(--panel); border-radius: 14px; padding: 14px 18px; box-shadow: 0 1px 2px rgba(60, 40, 20, .05); }
+    .help summary { cursor: pointer; font-weight: 500; font-size: 14.5px; list-style: none; display: flex; justify-content: space-between; }
+    .help summary::-webkit-details-marker { display: none; }
+    .help summary::after { content: "+"; color: var(--muted); font-weight: 400; }
+    .help details[open] summary::after { content: "–"; }
+    .help-body { margin-top: 14px; font-size: 14px; color: var(--ink-soft); }
+    .help-body ol { margin: 14px 0 10px 20px; }
+    .help-body p { margin-top: 8px; }
+    .help-body code { background: var(--sunk); padding: 1px 6px; border-radius: 4px; font-size: 12.5px; }
+    .smartscreen { background: #0f5ba7; color: #fff; border-radius: 6px; padding: 16px 18px 14px; font-family: "Segoe UI", system-ui, sans-serif; }
+    .ss-title { font-size: 19px; font-weight: 300; }
+    .ss-text { font-size: 12.5px; margin-top: 8px; opacity: .9; }
+    .ss-link { font-size: 12.5px; margin-top: 8px; text-decoration: underline; display: inline-block; outline: 2px solid #ffd25a; outline-offset: 3px; border-radius: 2px; }
+    .ss-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    .ss-buttons span { font-size: 12.5px; padding: 5px 16px; border: 1px solid rgba(255,255,255,.7); }
+    .ss-run { outline: 2px solid #ffd25a; outline-offset: 2px; }
 
     /* Support + footer */
     .support { text-align: center; max-width: 620px; margin: 112px auto 0; }
@@ -345,6 +363,31 @@
         </a>
       </div>
       <p class="note" id="version-note">All versions on the <a href="https://github.com/jerefrer/scribello/releases">releases page</a>.</p>
+
+      <div class="help">
+        <details>
+          <summary>Windows says it “protected your PC”?</summary>
+          <div class="help-body">
+            <div class="smartscreen" aria-hidden="true">
+              <div class="ss-title">Windows protected your PC</div>
+              <div class="ss-text">Microsoft Defender SmartScreen prevented an unrecognised app from starting.</div>
+              <div class="ss-link">More info</div>
+              <div class="ss-buttons"><span class="ss-run">Run anyway</span><span class="ss-no">Don't run</span></div>
+            </div>
+            <ol>
+              <li>Click <strong>More info</strong>.</li>
+              <li>Click <strong>Run anyway</strong>.</li>
+            </ol>
+            <p>Windows shows this for new apps that have not yet built a reputation with Microsoft. Scribello is open source and built in public on GitHub; the Mac version is signed and notarized by Apple.</p>
+          </div>
+        </details>
+        <details>
+          <summary>Linux: the AppImage does not start?</summary>
+          <div class="help-body">
+            <p>Make it executable once — right-click → Properties → Permissions → “Allow executing file as program”, or in a terminal: <code>chmod +x Scribello-Linux.AppImage</code>.</p>
+          </div>
+        </details>
+      </div>
     </section>
 
     <section class="support">
