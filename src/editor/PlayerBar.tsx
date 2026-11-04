@@ -1,12 +1,20 @@
 import { Pause, Play, RotateCcw, RotateCw } from "lucide-react";
+import type { Settings } from "../lib/api";
 import { clock } from "../lib/format";
 import { useI18n } from "../lib/i18n";
+import { acceleratorLabel } from "../lib/shortcuts";
 import type { Player } from "./usePlayer";
 
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2];
 
-export function PlayerBar({ player, skip, fallbackDuration }: { player: Player; skip: number; fallbackDuration: number }) {
+/** "Label (⌃⌥Space)" when a global shortcut is set. */
+function withShortcut(label: string, accelerator: string | undefined) {
+  return accelerator ? `${label} (${acceleratorLabel(accelerator)})` : label;
+}
+
+export function PlayerBar({ player, settings, fallbackDuration }: { player: Player; settings?: Settings; fallbackDuration: number }) {
   const { t, lang } = useI18n();
+  const skip = settings?.skipSeconds ?? 3;
   const duration = player.duration || fallbackDuration;
   const pct = duration ? (player.time / duration) * 100 : 0;
   const nextRate = () => player.setRate(RATES[(RATES.indexOf(player.rate) + 1) % RATES.length]);
@@ -17,26 +25,26 @@ export function PlayerBar({ player, skip, fallbackDuration }: { player: Player; 
         <div className="flex items-center gap-1">
           <button
             onClick={() => player.skip(-skip)}
-            title={t("player.back", { n: skip })}
+            title={withShortcut(t("player.back", { n: skip }), settings?.shortcutBack)}
             className="relative flex h-9 w-9 items-center justify-center rounded-full text-ink-soft hover:bg-sunk hover:text-ink"
           >
             <RotateCcw size={19} strokeWidth={1.8} />
-            <span className="absolute text-[8.5px] font-semibold">{skip}</span>
+            <span className="absolute translate-y-px text-[8.5px] font-semibold leading-none">{skip}</span>
           </button>
           <button
             onClick={player.toggle}
-            title={player.playing ? t("player.pause") : t("player.play")}
+            title={withShortcut(player.playing ? t("player.pause") : t("player.play"), settings?.shortcutPlayPause)}
             className="flex h-11 w-11 items-center justify-center rounded-full bg-accent text-white shadow-sm transition-transform hover:bg-accent-strong active:scale-95"
           >
             {player.playing ? <Pause size={19} fill="currentColor" /> : <Play size={19} fill="currentColor" className="ml-0.5" />}
           </button>
           <button
             onClick={() => player.skip(skip)}
-            title={t("player.forward", { n: skip })}
+            title={withShortcut(t("player.forward", { n: skip }), settings?.shortcutForward)}
             className="relative flex h-9 w-9 items-center justify-center rounded-full text-ink-soft hover:bg-sunk hover:text-ink"
           >
             <RotateCw size={19} strokeWidth={1.8} />
-            <span className="absolute text-[8.5px] font-semibold">{skip}</span>
+            <span className="absolute translate-y-px text-[8.5px] font-semibold leading-none">{skip}</span>
           </button>
         </div>
 

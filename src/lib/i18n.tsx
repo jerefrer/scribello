@@ -8,6 +8,8 @@ const fr = {
   "app.settings": "Réglages",
   "app.transcriptions": "Transcriptions",
   "app.empty": "Vos transcriptions apparaîtront ici.",
+  "app.search": "Rechercher",
+  "app.noResults": "Aucune transcription ne contient « {q} ».",
 
   "status.queued": "En attente",
   "status.running": "En cours…",
@@ -89,6 +91,16 @@ const fr = {
   "editor.replaceAll": "Tout remplacer",
   "editor.matches": "{n} résultats",
   "editor.noMatch": "Aucun résultat",
+  "editor.more": "Plus d'options",
+  "editor.shortcuts": "Raccourcis clavier",
+
+  "shortcuts.everywhere": "Partout, même dans Word",
+  "shortcuts.inTranscript": "Dans la transcription",
+  "shortcuts.click": "Clic",
+  "shortcuts.playFromWord": "Lire à partir d'un mot",
+  "shortcuts.placeCursor": "Placer le curseur sans lire",
+  "shortcuts.find": "Rechercher et remplacer",
+  "shortcuts.change": "Modifier les raccourcis…",
 
   "player.play": "Lecture",
   "player.pause": "Pause",
@@ -170,6 +182,8 @@ const en: Record<Key, string> = {
   "app.settings": "Settings",
   "app.transcriptions": "Transcriptions",
   "app.empty": "Your transcriptions will appear here.",
+  "app.search": "Search",
+  "app.noResults": "No transcription contains “{q}”.",
 
   "status.queued": "Waiting",
   "status.running": "Transcribing…",
@@ -251,6 +265,16 @@ const en: Record<Key, string> = {
   "editor.replaceAll": "Replace all",
   "editor.matches": "{n} matches",
   "editor.noMatch": "No match",
+  "editor.more": "More options",
+  "editor.shortcuts": "Keyboard shortcuts",
+
+  "shortcuts.everywhere": "Everywhere, even in Word",
+  "shortcuts.inTranscript": "In the transcript",
+  "shortcuts.click": "Click",
+  "shortcuts.playFromWord": "Play from a word",
+  "shortcuts.placeCursor": "Place the cursor without playing",
+  "shortcuts.find": "Find and replace",
+  "shortcuts.change": "Change shortcuts…",
 
   "player.play": "Play",
   "player.pause": "Pause",

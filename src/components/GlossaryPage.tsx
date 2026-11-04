@@ -111,7 +111,7 @@ export function GlossaryPage() {
               placeholder={t("glossary.placeholder")}
               className="h-10 min-w-0 flex-1 rounded-lg border border-line bg-panel px-3 font-serif text-[15px] text-ink outline-none placeholder:font-sans placeholder:text-[13.5px] placeholder:text-muted focus:border-accent"
             />
-            <Button variant="primary" size="lg" className="h-10" onClick={add} disabled={!draft.trim()}>
+            <Button variant="primary" className="h-10 px-4" onClick={add} disabled={!draft.trim()}>
               <Plus size={16} />
               {t("glossary.add")}
             </Button>

@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Download, MoreHorizontal, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { AlertCircle, Download, Keyboard, MoreHorizontal, RotateCcw, Search, Trash2, X } from "lucide-react";
 import type { JSONContent } from "@tiptap/core";
 import { api, AUDIO_EXTENSIONS, type Meta, type TranscriptData } from "../lib/api";
 import { docToExport, transcriptToDoc } from "../lib/doc";
@@ -9,19 +9,21 @@ import { useI18n, type Key } from "../lib/i18n";
 import { useApp, type LiveJob } from "../state";
 import { ExportDialog } from "../editor/ExportDialog";
 import { FindBar } from "../editor/FindBar";
+import { ShortcutsHelp } from "../editor/ShortcutsHelp";
+import { MOD } from "../lib/shortcuts";
 import { PlayerBar } from "../editor/PlayerBar";
 import { TranscriptEditor, type EditorHandle } from "../editor/TranscriptEditor";
 import { useGlobalShortcuts } from "../editor/useGlobalShortcuts";
 import { usePlayer } from "../editor/usePlayer";
 import { Button, Modal, Popover, ProgressBar } from "./ui";
 
-export function TranscriptView({ id }: { id: string }) {
+export function TranscriptView({ id, find }: { id: string; find?: string }) {
   const { transcripts, live } = useApp();
   const meta = transcripts.find((m) => m.id === id);
   if (!meta) return null;
   switch (meta.status) {
     case "done":
-      return <DoneView meta={meta} />;
+      return <DoneView meta={meta} find={find} />;
     case "running":
     case "queued":
       return <ProgressView meta={meta} job={live[id]} />;
@@ -40,7 +42,7 @@ function TopBar({ meta, children, editableTitle = false }: { meta: Meta; childre
     updateMeta(await api.updateMeta(meta.id, { title: next }));
   };
   return (
-    <div className="drag flex h-[52px] flex-none items-center gap-3 border-b border-line px-6" data-tauri-drag-region>
+    <div className="flex h-[52px] flex-none items-center gap-3 border-b border-line px-6" data-tauri-drag-region="deep">
       {editableTitle ? (
         <input
           value={title}
@@ -48,12 +50,11 @@ function TopBar({ meta, children, editableTitle = false }: { meta: Meta; childre
           onBlur={commit}
           onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
           className="min-w-0 flex-1 rounded-md bg-transparent px-1.5 py-1 text-[14.5px] font-medium text-ink outline-none hover:bg-sunk focus:bg-panel focus:ring-1 focus:ring-line-strong"
-          style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
         />
       ) : (
         <div className="min-w-0 flex-1 truncate px-1.5 text-[14.5px] font-medium">{meta.title}</div>
       )}
-      <div className="flex items-center gap-1.5" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
+      <div className="flex items-center gap-1.5">
         {children}
       </div>
     </div>
@@ -76,6 +77,8 @@ function ProgressView({ meta, job }: { meta: Meta; job?: LiveJob }) {
   }, [job?.words.length]);
 
   const fraction = job?.fraction ?? 0;
+  // Loading the model reports no progress: show motion so it does not look stuck.
+  const indeterminate = !job || job.stage === "loadingModel" || fraction === 0;
   let remaining: string | null = null;
   if (job?.transcribingSince && fraction - job.fractionAtTranscribing > 0.03) {
     const elapsed = (now - job.transcribingSince) / 1000;
@@ -102,9 +105,9 @@ function ProgressView({ meta, job }: { meta: Meta; job?: LiveJob }) {
                 <h2 className="font-serif text-[22px] font-medium tracking-tight">
                   {t(`progress.${job?.stage ?? "loadingModel"}` as Key)}
                 </h2>
-                <span className="text-[15px] tabular-nums text-ink-soft">{Math.floor(fraction * 100)} %</span>
+                {!indeterminate && <span className="text-[15px] tabular-nums text-ink-soft">{Math.floor(fraction * 100)} %</span>}
               </div>
-              <ProgressBar value={fraction} className="mt-3 h-2" />
+              <ProgressBar value={indeterminate ? null : fraction} className="mt-3 h-2" />
               <div className="mt-2.5 flex justify-between text-[13px] text-muted">
                 <span>{remaining ?? (job?.stage === "transcribing" ? t("progress.estimating") : "")}</span>
                 <span>{job?.language ? t("progress.language", { language: languageName(job.language, lang) }) : ""}</span>
@@ -180,7 +183,6 @@ function StoppedView({ meta }: { meta: Meta }) {
 
 function DeleteButton({ meta }: { meta: Meta }) {
   const { t } = useI18n();
-  const { removeTranscript } = useApp();
   const [confirm, setConfirm] = useState(false);
   return (
     <>
@@ -188,41 +190,49 @@ function DeleteButton({ meta }: { meta: Meta }) {
         <Trash2 size={14} />
         {t("delete")}
       </Button>
-      <Modal open={confirm} onClose={() => setConfirm(false)} width={400}>
-        <div className="p-6">
-          <p className="text-[14.5px] leading-relaxed">{t("delete.confirm", { title: meta.title })}</p>
-          <div className="mt-6 flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setConfirm(false)}>
-              {t("delete.no")}
-            </Button>
-            <Button
-              variant="danger"
-              onClick={async () => {
-                await api.deleteTranscript(meta.id);
-                removeTranscript(meta.id);
-              }}
-            >
-              {t("delete.yes")}
-            </Button>
-          </div>
-        </div>
-      </Modal>
+      <DeleteDialog meta={meta} open={confirm} onClose={() => setConfirm(false)} />
     </>
+  );
+}
+
+function DeleteDialog({ meta, open, onClose }: { meta: Meta; open: boolean; onClose: () => void }) {
+  const { t } = useI18n();
+  const { removeTranscript } = useApp();
+  return (
+    <Modal open={open} onClose={onClose} width={400}>
+      <div className="p-6">
+        <p className="text-[14.5px] leading-relaxed">{t("delete.confirm", { title: meta.title })}</p>
+        <div className="mt-6 flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>
+            {t("delete.no")}
+          </Button>
+          <Button
+            variant="danger"
+            onClick={async () => {
+              await api.deleteTranscript(meta.id);
+              removeTranscript(meta.id);
+            }}
+          >
+            {t("delete.yes")}
+          </Button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 
 // ---------- Done: editor ----------
 
-function DoneView({ meta }: { meta: Meta }) {
+function DoneView({ meta, find }: { meta: Meta; find?: string }) {
   const [data, setData] = useState<TranscriptData | null>(null);
   useEffect(() => {
     api.getTranscript(meta.id).then(setData);
   }, [meta.id]);
   if (!data) return <TopBar meta={meta} />;
-  return <EditorView meta={meta} data={data} onRelocated={() => api.getTranscript(meta.id).then(setData)} />;
+  return <EditorView meta={meta} data={data} find={find} onRelocated={() => api.getTranscript(meta.id).then(setData)} />;
 }
 
-function EditorView({ meta, data, onRelocated }: { meta: Meta; data: TranscriptData; onRelocated: () => void }) {
+function EditorView({ meta, data, find, onRelocated }: { meta: Meta; data: TranscriptData; find?: string; onRelocated: () => void }) {
   const { t } = useI18n();
   const { info, updateMeta } = useApp();
   const settings = info?.settings;
@@ -231,7 +241,12 @@ function EditorView({ meta, data, onRelocated }: { meta: Meta; data: TranscriptD
   const editorRef = useRef<EditorHandle>(null);
   const [exporting, setExporting] = useState(false);
   const [menu, setMenu] = useState<DOMRect | null>(null);
-  const [finding, setFinding] = useState(false);
+  const [help, setHelp] = useState<DOMRect | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [finding, setFinding] = useState(!!find);
+  // The editor instance exists only after the first render; re-render once it does so the find bar can mount.
+  const [, setEditorReady] = useState(false);
+  useEffect(() => setEditorReady(true), []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -277,8 +292,17 @@ function EditorView({ meta, data, onRelocated }: { meta: Meta; data: TranscriptD
       <TopBar meta={meta} editableTitle>
         <span className="mr-2 text-xs text-muted">{meta.duration ? clock(meta.duration) : ""}</span>
         <button
+          onClick={(e) => setHelp((e.currentTarget as HTMLElement).getBoundingClientRect())}
+          title={t("editor.shortcuts")}
+          aria-label={t("editor.shortcuts")}
+          className="flex h-7 w-7 items-center justify-center rounded-md text-ink-soft hover:bg-sunk"
+        >
+          <Keyboard size={16} />
+        </button>
+        <button
           onClick={() => setFinding(true)}
-          title={t("editor.find")}
+          title={`${t("editor.find")} (${MOD}F)`}
+          aria-label={t("editor.find")}
           className="flex h-7 w-7 items-center justify-center rounded-md text-ink-soft hover:bg-sunk"
         >
           <Search size={15} />
@@ -289,12 +313,14 @@ function EditorView({ meta, data, onRelocated }: { meta: Meta; data: TranscriptD
         </Button>
         <button
           onClick={(e) => setMenu((e.currentTarget as HTMLElement).getBoundingClientRect())}
+          title={t("editor.more")}
+          aria-label={t("editor.more")}
           className="flex h-7 w-7 items-center justify-center rounded-md text-ink-soft hover:bg-sunk"
         >
           <MoreHorizontal size={17} />
         </button>
       </TopBar>
-      {finding && editorRef.current?.editor && <FindBar editor={editorRef.current.editor} onClose={() => setFinding(false)} />}
+      {finding && editorRef.current?.editor && <FindBar editor={editorRef.current.editor} initialQuery={find} onClose={() => setFinding(false)} />}
       {!data.audioExists && (
         <div className="flex flex-none items-center justify-center gap-3 border-b border-line bg-accent-soft/50 px-6 py-2 text-[13px] text-ink-soft">
           {t("editor.audioMissing")}
@@ -316,13 +342,24 @@ function EditorView({ meta, data, onRelocated }: { meta: Meta; data: TranscriptD
           />
         </div>
       </div>
-      {data.audioExists && <PlayerBar player={player} skip={settings?.skipSeconds ?? 3} fallbackDuration={meta.duration ?? 0} />}
+      {data.audioExists && <PlayerBar player={player} settings={settings} fallbackDuration={meta.duration ?? 0} />}
       <ExportDialog open={exporting} onClose={() => setExporting(false)} build={buildExport} />
       {menu && (
         <Popover anchor={new DOMRect(menu.right - 200, menu.top, 200, menu.height)} onClose={() => setMenu(null)} width={200}>
-          <DeleteButton meta={meta} />
+          <button
+            onClick={() => {
+              setMenu(null);
+              setDeleting(true);
+            }}
+            className="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-[13.5px] text-danger hover:bg-danger-soft"
+          >
+            <Trash2 size={15} />
+            {t("delete")}…
+          </button>
         </Popover>
       )}
+      <DeleteDialog meta={meta} open={deleting} onClose={() => setDeleting(false)} />
+      {help && settings && <ShortcutsHelp anchor={help} settings={settings} onClose={() => setHelp(null)} />}
     </div>
   );
 }

@@ -5,39 +5,7 @@ import { SPOKEN_LANGUAGES, useI18n, type Key } from "../lib/i18n";
 import { useApp } from "../state";
 import { gb, MODEL_SIZE } from "./Home";
 import { Button, Kbd, ProgressBar, Segmented, Select, Toggle } from "./ui";
-
-const IS_MAC = typeof navigator !== "undefined" && navigator.platform.includes("Mac");
-
-const KEY_GLYPHS: Record<string, string> = { Left: "←", Right: "→", Up: "↑", Down: "↓" };
-
-/** Split a Tauri accelerator into display labels for this platform. */
-function prettyAccelerator(acc: string): string[] {
-  return acc
-    .split("+")
-    .filter(Boolean)
-    .map((part) => {
-      if (KEY_GLYPHS[part]) return KEY_GLYPHS[part];
-      switch (part) {
-        case "Control":
-        case "Ctrl":
-          return IS_MAC ? "⌃" : "Ctrl";
-        case "Alt":
-        case "Option":
-          return IS_MAC ? "⌥" : "Alt";
-        case "Shift":
-          return IS_MAC ? "⇧" : "Shift";
-        case "Command":
-        case "Cmd":
-        case "Super":
-          return IS_MAC ? "⌘" : "Win";
-        case "CommandOrControl":
-        case "CmdOrCtrl":
-          return IS_MAC ? "⌘" : "Ctrl";
-        default:
-          return part;
-      }
-    });
-}
+import { prettyAccelerator } from "../lib/shortcuts";
 
 /** Convert a keyboard event to a Tauri accelerator, or null if it is not a valid global shortcut. */
 function toAccelerator(e: KeyboardEvent): string | null {

@@ -1,7 +1,8 @@
-import { BookOpen, Plus, Settings as Gear } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { BookOpen, Plus, Search, Settings as Gear, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { Meta } from "../lib/api";
-import { AUDIO_EXTENSIONS } from "../lib/api";
+import type { Meta, SearchHit } from "../lib/api";
+import { api, AUDIO_EXTENSIONS } from "../lib/api";
 import { humanDuration, shortDate } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { useApp } from "../state";
@@ -13,13 +14,45 @@ export async function pickAudioFiles(): Promise<string[]> {
   return Array.isArray(picked) ? picked : [picked];
 }
 
+/** Lowercase without diacritics, so "santideva" finds "Śāntideva". */
+function fold(s: string) {
+  return s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+/** Titles match as you type; the text of every transcript is searched on the Rust side. */
+function useLibrarySearch(transcripts: Meta[], query: string) {
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const q = query.trim();
+  useEffect(() => {
+    if (!q) return setHits([]);
+    let stale = false;
+    const timer = window.setTimeout(() => {
+      api.searchTranscripts(q).then((h) => !stale && setHits(h));
+    }, 150);
+    return () => {
+      stale = true;
+      window.clearTimeout(timer);
+    };
+  }, [q]);
+  return useMemo(() => {
+    if (!q) return null;
+    const byId = new Map(hits.map((h) => [h.id, h]));
+    const f = fold(q);
+    return transcripts
+      .filter((m) => fold(m.title).includes(f) || byId.has(m.id))
+      .map((meta) => ({ meta, hit: fold(meta.title).includes(f) ? undefined : byId.get(meta.id) }));
+  }, [transcripts, hits, q]);
+}
+
 export function Sidebar() {
   const { transcripts, view, setView, info, setPendingFiles } = useApp();
   const { t } = useI18n();
   const ready = !!info?.installed.accurate || !!info?.installed.fast;
+  const [query, setQuery] = useState("");
+  const results = useLibrarySearch(transcripts, query);
 
   const navItem = (active: boolean) =>
-    `flex w-full items-center gap-2.5 rounded-lg px-2.5 h-8 text-[13.5px] transition-colors ${
+    `flex w-full items-center gap-2.5 rounded-lg px-2.5 h-9 text-[14px] transition-colors ${
       active ? "bg-[rgb(42_36_32/0.07)] text-ink font-medium" : "text-ink-soft hover:bg-[rgb(42_36_32/0.04)] hover:text-ink"
     }`;
 
@@ -40,28 +73,54 @@ export function Sidebar() {
         </button>
       </div>
 
-      <div className="mt-5 px-5 pb-1.5 text-[11.5px] font-semibold uppercase tracking-wide text-muted">
+      {transcripts.length > 0 && (
+        <div className="relative mt-3 px-3">
+          <Search size={14} className="pointer-events-none absolute left-[22px] top-1/2 -translate-y-1/2 text-muted" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+            placeholder={t("app.search")}
+            className="h-8 w-full rounded-lg border border-transparent bg-[rgb(42_36_32/0.05)] pl-8 pr-7 text-[13.5px] text-ink outline-none placeholder:text-muted focus:border-line-strong focus:bg-panel"
+          />
+          {query && (
+            <button
+              onClick={() => setQuery("")}
+              aria-label="Esc"
+              className="absolute right-[18px] top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full text-muted hover:text-ink"
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className="mt-4 px-5 pb-1.5 text-[11.5px] font-semibold uppercase tracking-wide text-muted">
         {t("app.transcriptions")}
       </div>
       <div className="scroll min-h-0 flex-1 overflow-y-auto px-3 pb-3">
         {transcripts.length === 0 && <p className="px-2.5 py-2 text-[13px] leading-relaxed text-muted">{t("app.empty")}</p>}
-        {transcripts.map((m) => (
+        {results && results.length === 0 && (
+          <p className="px-2.5 py-2 text-[13px] leading-relaxed text-muted">{t("app.noResults", { q: query.trim() })}</p>
+        )}
+        {(results ?? transcripts.map((meta) => ({ meta, hit: undefined }))).map(({ meta: m, hit }) => (
           <TranscriptItem
             key={m.id}
             meta={m}
+            hit={hit}
             active={view.kind === "transcript" && view.id === m.id}
-            onClick={() => setView({ kind: "transcript", id: m.id })}
+            onClick={() => setView({ kind: "transcript", id: m.id, find: hit ? query.trim() : undefined })}
           />
         ))}
       </div>
 
       <div className="flex-none border-t border-line px-3 py-2.5">
         <button className={navItem(view.kind === "glossary")} onClick={() => setView({ kind: "glossary" })}>
-          <BookOpen size={16} strokeWidth={1.8} />
+          <BookOpen size={17} strokeWidth={1.8} />
           {t("app.glossary")}
         </button>
         <button className={navItem(view.kind === "settings")} onClick={() => setView({ kind: "settings" })}>
-          <Gear size={16} strokeWidth={1.8} />
+          <Gear size={17} strokeWidth={1.8} />
           {t("app.settings")}
         </button>
       </div>
@@ -69,7 +128,7 @@ export function Sidebar() {
   );
 }
 
-function TranscriptItem({ meta, active, onClick }: { meta: Meta; active: boolean; onClick: () => void }) {
+function TranscriptItem({ meta, hit, active, onClick }: { meta: Meta; hit?: SearchHit; active: boolean; onClick: () => void }) {
   const { t, lang } = useI18n();
   const { live } = useApp();
   const job = live[meta.id];
@@ -79,7 +138,7 @@ function TranscriptItem({ meta, active, onClick }: { meta: Meta; active: boolean
   if (meta.status === "running") {
     const pct = job ? Math.round(job.fraction * 100) : 0;
     subtitle = <span className="text-accent">{t("status.running")} {pct > 0 ? `${pct} %` : ""}</span>;
-    indicator = <Ring value={job ? job.fraction : null} size={15} />;
+    indicator = <Ring value={job && job.stage !== "loadingModel" && job.fraction > 0 ? job.fraction : null} size={15} />;
   } else if (meta.status === "queued") {
     subtitle = t("status.queued");
     indicator = <span className="pulse-soft h-2 w-2 rounded-full bg-muted" />;
@@ -100,7 +159,15 @@ function TranscriptItem({ meta, active, onClick }: { meta: Meta; active: boolean
     >
       <div className="min-w-0 flex-1">
         <div className={`truncate text-[13.5px] ${active ? "font-medium text-ink" : "text-ink"}`}>{meta.title}</div>
-        <div className="truncate text-[12px] text-muted">{subtitle}</div>
+        {hit ? (
+          <div className="mt-0.5 line-clamp-2 font-serif text-[12.5px] leading-snug text-ink-soft">
+            {hit.before}
+            <mark className="rounded-sm bg-highlight px-0.5 text-ink">{hit.matched}</mark>
+            {hit.after}
+          </div>
+        ) : (
+          <div className="truncate text-[12px] text-muted">{subtitle}</div>
+        )}
       </div>
       {indicator && <div className="flex-none">{indicator}</div>}
     </button>

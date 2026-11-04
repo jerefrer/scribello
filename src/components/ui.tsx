@@ -1,6 +1,7 @@
 // Small shared building blocks. Styling follows the tokens in styles.css.
 
 import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 
@@ -130,7 +131,15 @@ export function Toggle({ checked, onChange, label, hint }: { checked: boolean; o
   );
 }
 
-export function ProgressBar({ value, className = "" }: { value: number; className?: string }) {
+/** A null value shows an indeterminate bar, for steps that report no progress. */
+export function ProgressBar({ value, className = "" }: { value: number | null; className?: string }) {
+  if (value === null) {
+    return (
+      <div className={`relative h-1.5 overflow-hidden rounded-full bg-sunk ${className}`}>
+        <div className="indeterminate absolute inset-y-0 w-1/3 rounded-full bg-accent" />
+      </div>
+    );
+  }
   return (
     <div className={`h-1.5 overflow-hidden rounded-full bg-sunk ${className}`}>
       <div
@@ -172,7 +181,8 @@ export function Modal({ open, onClose, children, width = 460 }: { open: boolean;
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
   if (!open) return null;
-  return (
+  // Portalled: a transformed ancestor (e.g. a fading-in popover) would otherwise contain the fixed overlay.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgb(42_36_32/0.28)] p-6 backdrop-blur-[2px]" onMouseDown={onClose}>
       <div
         className="fade-in max-h-full overflow-auto rounded-[18px] bg-panel shadow-[var(--shadow-pop)]"
@@ -181,7 +191,8 @@ export function Modal({ open, onClose, children, width = 460 }: { open: boolean;
       >
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -202,14 +213,15 @@ export function Popover({ anchor, onClose, children, width = 260 }: { anchor: DO
   }, [onClose]);
   const left = Math.min(anchor.left, window.innerWidth - width - 12);
   const below = anchor.bottom + 6;
-  return (
+  return createPortal(
     <div
       ref={ref}
       className="fade-in fixed z-50 rounded-xl border border-line bg-panel p-3 shadow-[var(--shadow-pop)]"
       style={{ left, top: below, width }}
     >
       {children}
-    </div>
+    </div>,
+    document.body,
   );
 }
 
