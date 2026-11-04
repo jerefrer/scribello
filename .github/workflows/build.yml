@@ -44,10 +44,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
-            libvulkan-dev glslc cmake
+            libvulkan-dev cmake
 
+      # glslc (the shader compiler) is not packaged on Ubuntu 22.04.
       - name: Vulkan SDK (whisper.cpp GPU backend)
-        if: runner.os == 'Windows'
+        if: runner.os != 'macOS'
         uses: jakoch/install-vulkan-sdk-action@v1
         with:
           install_runtime: true
