@@ -5,13 +5,16 @@ import { mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks"
 import type { Glossary, Meta, Settings, Transcript, Word } from "./lib/api";
 
 const TEXT = [
-  [0, "So today we continue with the ninth chapter of the Bodhicharyavatara, the chapter on wisdom. Shantideva begins by saying that all these branches of practice were taught by the Buddha for the sake of wisdom."],
-  [0, "This is a very important point. Generosity, discipline, patience, diligence and concentration are all said to be like the blind, and wisdom is like the one who has eyes."],
-  [1, "Rinpoche, could you say more about how the Madhyamaka view relates to the Chittamatra position on the alaya consciousness?"],
-  [0, "Yes. In the Chittamatra system, the alaya is the basis of all the habitual tendencies. Chandrakirti refutes this in the Madhyamakavatara. From the Prasangika point of view, there is no need to posit such a basis, because karma and its result can be explained conventionally without anything truly existent."],
-  [2, "Thank you."],
-  [0, "And this is what Nagarjuna also says in the root verses on the middle way. Samsara and nirvana are not different in their ultimate nature."],
+  [0, "Welcome back to Music Notes. My guest today has spent twenty years with the letters of Antonin Dvorak, and we are going to talk about the New World Symphony."],
+  [1, "Thank you for having me. What people often forget is that Dvorak wrote it in New York, homesick, while he was teaching at the National Conservatory."],
+  [0, "So is it an American piece or a Czech one?"],
+  [1, "Both, really. He listens to spirituals, but the melodies keep turning towards Bohemia. You hear the same longing in Smetana and, later, in Janacek."],
+  [0, "And Martinu, who also wrote far from home."],
+  [1, "Exactly. Martinu spent the war in the United States too. There is a whole family of exiled Czech music, and the Largo of the New World is its most famous page."],
 ] as const;
+
+/** Spellings the glossary would correct, as Whisper tends to write them. */
+const CORRECTIONS: Record<string, string> = { Antonin: "Antonín", Dvorak: "Dvořák", Janacek: "Janáček", Martinu: "Martinů" };
 
 function sample(): Transcript {
   let t = 3.2;
@@ -20,15 +23,10 @@ function sample(): Transcript {
     const words: Word[] = text.split(" ").map((w) => {
       const d = 0.18 + w.length * 0.045;
       const word: Word = { text: w, start: t, end: t + d, prob: 0.9 };
-      if (/^Shantideva|^Chittamatra|^Chandrakirti|^Nagarjuna|^Madhyamaka|^Samsara|^nirvana/.test(w)) {
+      const bare = w.replace(/[^A-Za-z]/g, "");
+      if (CORRECTIONS[bare]) {
         word.heard = w;
-        word.text = w
-          .replace("Shantideva", "Śāntideva")
-          .replace("Chittamatra", "Cittamātra")
-          .replace("Chandrakirti", "Candrakīrti")
-          .replace("Nagarjuna", "Nāgārjuna")
-          .replace("Samsara", "Saṃsāra")
-          .replace("nirvana", "nirvāṇa");
+        word.text = w.replace(bare, CORRECTIONS[bare]);
       }
       t += d + 0.08;
       return word;
@@ -36,15 +34,15 @@ function sample(): Transcript {
     t += 1.2;
     return { speaker, start, words };
   });
-  return { language: "en", duration: t, speakers: 3, paragraphs };
+  return { language: "en", duration: t, speakers: 2, paragraphs };
 }
 
 const now = Date.now();
 const transcripts: Meta[] = [
   {
     id: "running",
-    title: "KPS — Questions et réponses",
-    audioPath: "/x/225 Questions.mp3",
+    title: "Team meeting — 12 March",
+    audioPath: "/x/team-meeting.m4a",
     createdAt: now - 60_000,
     status: "running",
     options: { language: null, speakers: null, quality: "accurate", useGlossary: true },
@@ -52,19 +50,19 @@ const transcripts: Meta[] = [
   },
   {
     id: "done",
-    title: "Shantideva's Ninth Chapter — Verse 151-154",
-    audioPath: "/x/242 Verse 151-154.mp3",
+    title: "Music Notes — The New World Symphony",
+    audioPath: "/x/music-notes-dvorak.mp3",
     createdAt: now - 3600_000 * 26,
     status: "done",
     duration: 1512,
     language: "en",
     options: { language: null, speakers: null, quality: "accurate", useGlossary: true },
-    speakerNames: ["Khenpo Pema Sherab", "Wulstan Fletcher"],
+    speakerNames: ["Claire Martin", "Tomáš Novák"],
   },
   {
     id: "failed",
-    title: "Enseignement du matin",
-    audioPath: "/x/matin.m4a",
+    title: "Lecture — A history of printing",
+    audioPath: "/x/printing-lecture.m4a",
     createdAt: now - 3600_000 * 24 * 40,
     status: "failed",
     error: "interrupted",
@@ -84,8 +82,8 @@ let settings: Settings = {
   uiLanguage: new URLSearchParams(location.search).get("lang"),
 };
 let glossary: Glossary = {
-  terms: ["Rinpoche", "saṃsāra", "Mipham", "Mahāyāna", "Madhyamaka", "Śāntideva", "nirvāṇa", "Nāgārjuna", "Candrakīrti", "Cittamātra"],
-  usage: { Rinpoche: 41, "saṃsāra": 12, "Śāntideva": 9 },
+  terms: ["Dvořák", "Janáček", "Martinů", "Antonín", "Smetana", "Bohuslav", "Vltava", "Kubelík", "Brno", "Leoš"],
+  usage: { "Dvořák": 41, "Janáček": 12, "Martinů": 9 },
 };
 const setup = new URLSearchParams(location.search).has("setup");
 if (new URLSearchParams(location.search).has("noglossary")) glossary = { terms: [], usage: {} };
@@ -141,9 +139,10 @@ mockConvertFileSrc("macos");
 import("@tauri-apps/api/event").then(({ emit }) => {
   const words = sample().paragraphs.flatMap((p) => p.words);
   let i = 0;
-  emit("job", { id: "running", event: { kind: "stage", stage: "transcribing" } });
-  emit("job", { id: "running", event: { kind: "language", language: "en" } });
   setInterval(() => {
+    // Repeated each tick: events sent before the app subscribes would be lost.
+    emit("job", { id: "running", event: { kind: "stage", stage: "transcribing" } });
+    emit("job", { id: "running", event: { kind: "language", language: "en" } });
     i = (i + 4) % words.length;
     emit("job", { id: "running", event: { kind: "words", words: words.slice(i, i + 4) } });
     emit("job", { id: "running", event: { kind: "progress", fraction: Math.min(0.97, 0.05 + i / words.length / 2) } });
