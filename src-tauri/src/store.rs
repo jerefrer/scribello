@@ -68,6 +68,8 @@ pub struct Settings {
     pub shortcut_forward: String,
     pub click_to_seek: bool,
     pub ui_language: Option<String>,
+    /// Check GitHub for new versions in the background. Manual checks always work.
+    pub auto_update: bool,
 }
 
 impl Default for Settings {
@@ -81,6 +83,7 @@ impl Default for Settings {
             shortcut_forward: "Control+Alt+Right".into(),
             click_to_seek: true,
             ui_language: None,
+            auto_update: true,
         }
     }
 }
@@ -193,6 +196,19 @@ pub fn migrate_legacy_data(data: &Path) -> std::io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_enable_automatic_updates_when_settings_predate_the_option() {
+        // Arrange: settings saved by a version without the field
+        let json = r#"{"quality":"fast","skipSeconds":5}"#;
+
+        // Act
+        let s: Settings = serde_json::from_str(json).unwrap();
+
+        // Assert
+        assert!(s.auto_update);
+        assert_eq!(s.skip_seconds, 5.0);
+    }
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static COUNTER: AtomicU32 = AtomicU32::new(0);

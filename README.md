@@ -97,6 +97,20 @@ executing file as program”, or `chmod +x Scribello-Linux.AppImage`.
 
 </details>
 
+## Privacy
+
+Your recordings and transcripts never leave your computer: recognition,
+speaker separation and editing all run locally. Scribello has no account, no
+analytics and no telemetry. It goes online for two things only:
+
+- **Downloading its speech models**, from [Hugging Face](https://huggingface.co),
+  when you click *Download* on first launch or in Settings.
+- **Checking for a new version**, on GitHub, shortly after launch and every
+  few hours. You can turn this off in *Settings → About*.
+
+Neither request contains audio, text or anything about you beyond what any web
+request carries (your IP address, the app's name and version).
+
 ## The glossary
 
 Speech recognition stumbles on proper names and specialist vocabulary.

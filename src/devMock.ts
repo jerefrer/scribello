@@ -80,6 +80,7 @@ let settings: Settings = {
   shortcutForward: "Control+Alt+Right",
   clickToSeek: true,
   uiLanguage: new URLSearchParams(location.search).get("lang"),
+  autoUpdate: true,
 };
 let glossary: Glossary = {
   terms: ["Dvořák", "Janáček", "Martinů", "Antonín", "Smetana", "Bohuslav", "Vltava", "Kubelík", "Brno", "Leoš"],

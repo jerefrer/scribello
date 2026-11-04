@@ -56,6 +56,7 @@ export interface Settings {
   shortcutForward: string;
   clickToSeek: boolean;
   uiLanguage: string | null;
+  autoUpdate: boolean;
 }
 
 export interface AppInfo {

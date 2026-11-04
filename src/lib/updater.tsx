@@ -5,6 +5,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useApp } from "../state";
 
 export type UpdateStatus =
   | { kind: "idle" }
@@ -28,6 +29,9 @@ const FIRST_CHECK_MS = 5_000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 
 export function UpdaterProvider({ children }: { children: ReactNode }) {
+  const { info } = useApp();
+  // Unknown until settings load; automatic checks wait for them.
+  const auto = info ? info.settings.autoUpdate : null;
   const [version, setVersion] = useState<string | null>(null);
   const [status, setStatus] = useState<UpdateStatus>({ kind: "idle" });
   const pending = useRef<Update | null>(null);
@@ -71,13 +75,17 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     getVersion().then(setVersion).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!auto) return;
     const first = window.setTimeout(() => checkNow(), FIRST_CHECK_MS);
     const every = window.setInterval(() => checkNow(), CHECK_EVERY_MS);
     return () => {
       window.clearTimeout(first);
       window.clearInterval(every);
     };
-  }, [checkNow]);
+  }, [auto, checkNow]);
 
   return <Ctx.Provider value={{ version, status, checkNow, restart }}>{children}</Ctx.Provider>;
 }

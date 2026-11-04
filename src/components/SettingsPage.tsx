@@ -238,14 +238,14 @@ export function SettingsPage() {
             </Row>
           </Section>
 
-          <AboutSection />
+          <AboutSection autoUpdate={s.autoUpdate} onAutoUpdate={(v) => set({ autoUpdate: v })} />
         </div>
       </div>
     </div>
   );
 }
 
-function AboutSection() {
+function AboutSection({ autoUpdate, onAutoUpdate }: { autoUpdate: boolean; onAutoUpdate: (v: boolean) => void }) {
   const { t } = useI18n();
   const { version, status, checkNow, restart } = useUpdater();
   const message =
@@ -274,6 +274,9 @@ function AboutSection() {
           </div>
         )}
       </Row>
+      <div className="border-b border-line px-5 py-4 last:border-b-0">
+        <Toggle label={t("settings.autoUpdate")} checked={autoUpdate} onChange={onAutoUpdate} />
+      </div>
     </Section>
   );
 }
