@@ -1,5 +1,5 @@
 # Phase 05 — macOS packaging
-Status: PENDING
+Status: ACTIVE
 
 ## Goal
 Installable macOS app (.dmg), README for testers; CI skeleton for Windows and Linux.

@@ -1,5 +1,5 @@
 # Phase 03 — Editor and player
-Status: PENDING
+Status: DONE
 
 ## Goal
 Word-synced editor with click-to-seek, highlight, speaker renaming, autosave, global shortcuts.

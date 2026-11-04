@@ -1,5 +1,5 @@
 # Phase 04 — Glossary, settings, export
-Status: PENDING
+Status: DONE
 
 ## Goal
 Glossary editor, settings, export to .docx/.txt/.srt.
