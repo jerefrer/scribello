@@ -94,7 +94,7 @@ mockIPC((cmd, args) => {
   const a = args as Record<string, unknown>;
   switch (cmd) {
     case "app_info":
-      return { installed: { accurate: !setup, fast: false, speakers: !setup }, settings };
+      return { installed: { accurate: !setup, fast: false, speakers: !setup }, settings, locale: "fr-FR" };
     case "list_transcripts":
       return transcripts;
     case "get_transcript":
@@ -114,6 +114,8 @@ mockIPC((cmd, args) => {
       Object.assign(m, Object.fromEntries(Object.entries(a).filter(([k, v]) => k !== "id" && v != null)));
       return { ...m };
     }
+    case "initial_files":
+      return [];
     case "plugin:event|listen":
       return Math.floor(Math.random() * 1e6);
     default:

@@ -33,6 +33,9 @@ fn err(e: impl std::fmt::Display) -> String {
 struct AppInfo {
     installed: HashMap<&'static str, bool>,
     settings: Settings,
+    /// The system language, e.g. "fr-FR". The webview reports the app's own
+    /// localization instead, which is English when the bundle declares no other.
+    locale: Option<String>,
 }
 
 #[tauri::command]
@@ -44,7 +47,7 @@ fn app_info(state: State<AppState>) -> AppInfo {
         ("fast", models::is_installed(&dir, ModelId::WhisperLargeV3Turbo)),
         ("speakers", speakers),
     ]);
-    AppInfo { installed, settings: state.store.settings() }
+    AppInfo { installed, settings: state.store.settings(), locale: sys_locale::get_locale() }
 }
 
 #[tauri::command]
@@ -187,6 +190,12 @@ fn cancel_download(state: State<AppState>) {
     }
 }
 
+/// Audio files passed on the command line ("Open with" on Windows and Linux).
+#[tauri::command]
+fn initial_files() -> Vec<PathBuf> {
+    std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.is_file()).collect()
+}
+
 #[tauri::command]
 fn write_file(path: PathBuf, bytes: Vec<u8>) -> CmdResult<()> {
     std::fs::write(path, bytes).map_err(err)
@@ -224,6 +233,7 @@ pub fn run() {
             download_models,
             cancel_download,
             write_file,
+            initial_files,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -61,6 +61,7 @@ export interface Settings {
 export interface AppInfo {
   installed: { accurate: boolean; fast: boolean; speakers: boolean };
   settings: Settings;
+  locale: string | null;
 }
 
 export interface Glossary {
@@ -104,6 +105,7 @@ export const api = {
   setSettings: (settings: Settings) => invoke<void>("set_settings", { settings }),
   downloadModels: (quality: Quality) => invoke<void>("download_models", { quality }),
   cancelDownload: () => invoke<void>("cancel_download"),
+  initialFiles: () => invoke<string[]>("initial_files"),
   writeFile: (path: string, bytes: Uint8Array) =>
     invoke<void>("write_file", { path, bytes: Array.from(bytes) }),
 };

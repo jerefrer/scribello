@@ -132,7 +132,7 @@ const fr = {
   "settings.skip": "Saut avant / arrière",
   "settings.clickToSeek": "Cliquer sur un mot lance la lecture à cet endroit",
   "settings.shortcuts": "Raccourcis globaux",
-  "settings.shortcutsHint": "Fonctionnent même quand vous écrivez dans une autre application, comme Word.",
+  "settings.shortcutsHint": "Tant qu'une transcription est ouverte dans Verba, ils fonctionnent même quand vous écrivez dans une autre application, comme Word.",
   "settings.playPause": "Lecture / pause",
   "settings.back": "Reculer",
   "settings.forward": "Avancer",
@@ -294,7 +294,7 @@ const en: Record<Key, string> = {
   "settings.skip": "Skip back / forward",
   "settings.clickToSeek": "Clicking a word plays from there",
   "settings.shortcuts": "Global shortcuts",
-  "settings.shortcutsHint": "They work even while you type in another app, such as Word.",
+  "settings.shortcutsHint": "While a transcript is open in Verba, they work even when you type in another app, such as Word.",
   "settings.playPause": "Play / pause",
   "settings.back": "Back",
   "settings.forward": "Forward",
@@ -329,8 +329,8 @@ export type UiLanguage = keyof typeof dictionaries;
 
 export const SPOKEN_LANGUAGES = ["fr", "en", "pt", "es", "de", "it", "nl", "pl", "zh"] as const;
 
-export function systemLanguage(): UiLanguage {
-  return navigator.language.toLowerCase().startsWith("fr") ? "fr" : "en";
+export function systemLanguage(locale?: string | null): UiLanguage {
+  return (locale ?? navigator.language).toLowerCase().startsWith("fr") ? "fr" : "en";
 }
 
 export type T = (key: Key, vars?: Record<string, string | number>) => string;

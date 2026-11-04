@@ -1,7 +1,7 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileAudio } from "lucide-react";
-import { AUDIO_EXTENSIONS } from "./lib/api";
+import { api, AUDIO_EXTENSIONS } from "./lib/api";
 import { I18nProvider, systemLanguage, useI18n, type UiLanguage } from "./lib/i18n";
 import { useApp } from "./state";
 import { Sidebar } from "./components/Sidebar";
@@ -13,7 +13,7 @@ import { SettingsPage } from "./components/SettingsPage";
 
 export default function App() {
   const { info } = useApp();
-  const lang = (info?.settings.uiLanguage as UiLanguage | null) ?? systemLanguage();
+  const lang = (info?.settings.uiLanguage as UiLanguage | null) ?? systemLanguage(info?.locale);
   return (
     <I18nProvider lang={lang}>
       <Shell />
@@ -31,6 +31,17 @@ function Shell() {
   const { t } = useI18n();
   const [dragging, setDragging] = useState(false);
   const ready = !!info?.installed.accurate || !!info?.installed.fast;
+
+  // Files the app was opened with.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!ready || opened.current) return;
+    opened.current = true;
+    api.initialFiles().then((files) => {
+      const audio = files.filter(isAudio);
+      if (audio.length) setPendingFiles(audio);
+    });
+  }, [ready, setPendingFiles]);
 
   // Files can be dropped anywhere in the window.
   useEffect(() => {
