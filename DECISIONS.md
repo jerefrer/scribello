@@ -70,3 +70,12 @@
 **Revisit if:** Users report missing repeated text.
 
 ---
+
+## 2026-11-04 — Empty glossary by default, Buddhist list as an example
+**User decision:** The app is for anyone, so the glossary starts empty. The Buddhist vocabulary (Sanskrit/Tibetan) ships as an example the user can add in one click from the empty glossary page.
+**Alternatives:** Pre-filled Buddhist glossary (the original target audience); several domain lists.
+**Why:** A pre-filled domain list biases recognition for unrelated recordings (the prompt carries glossary terms) and makes the app look niche.
+**Trade-offs:** Buddhist users must click once to load the list. Existing installs keep their saved glossary.
+**Revisit if:** Other communities want ready-made lists; then offer a picker of examples.
+
+---

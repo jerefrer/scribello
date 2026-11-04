@@ -26,7 +26,7 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let glossary: Vec<String> = std::fs::read_to_string(root.join("resources/default_glossary.txt"))?
+    let glossary: Vec<String> = std::fs::read_to_string(root.join("resources/glossaries/buddhism.txt"))?
         .lines().filter(|l| !l.is_empty()).map(String::from).collect();
     let opts = Options { language: None, speakers, quality, glossary };
     let paths = Paths { models: models_dir, wordlists: root.join("resources/wordlists") };

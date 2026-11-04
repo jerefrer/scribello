@@ -19,7 +19,8 @@ pub struct AppState {
     store: Arc<Store>,
     jobs: Jobs,
     download_cancel: Mutex<Option<Arc<AtomicBool>>>,
-    default_glossary: String,
+    /// A sample glossary (Buddhist vocabulary) the user can load to see how it works.
+    example_glossary: String,
 }
 
 /// Commands return errors as plain messages the UI can show.
@@ -144,20 +145,20 @@ fn save_doc(state: State<AppState>, id: String, doc: serde_json::Value) -> CmdRe
 
 #[tauri::command]
 fn get_glossary(state: State<AppState>) -> Glossary {
-    state.store.glossary(&state.default_glossary)
+    state.store.glossary()
 }
 
 #[tauri::command]
 fn set_glossary(state: State<AppState>, terms: Vec<String>) -> CmdResult<Glossary> {
-    let mut g = state.store.glossary(&state.default_glossary);
+    let mut g = state.store.glossary();
     g.terms = terms.into_iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
     state.store.save_glossary(&g).map_err(err)?;
     Ok(g)
 }
 
 #[tauri::command]
-fn default_glossary(state: State<AppState>) -> Vec<String> {
-    state.default_glossary.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
+fn example_glossary(state: State<AppState>) -> Vec<String> {
+    state.example_glossary.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
 }
 
 #[tauri::command]
@@ -230,9 +231,9 @@ pub fn run() {
             let data = app.path().app_data_dir()?;
             let resources = app.path().resource_dir()?.join("resources");
             let store = Arc::new(Store::new(data));
-            let default_glossary = std::fs::read_to_string(resources.join("default_glossary.txt")).unwrap_or_default();
-            let jobs = Jobs::start(app.handle().clone(), store.clone(), resources.join("wordlists"), default_glossary.clone());
-            app.manage(AppState { store, jobs, download_cancel: Mutex::new(None), default_glossary });
+            let example_glossary = std::fs::read_to_string(resources.join("glossaries/buddhism.txt")).unwrap_or_default();
+            let jobs = Jobs::start(app.handle().clone(), store.clone(), resources.join("wordlists"));
+            app.manage(AppState { store, jobs, download_cancel: Mutex::new(None), example_glossary });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -248,7 +249,7 @@ pub fn run() {
             search_transcripts,
             get_glossary,
             set_glossary,
-            default_glossary,
+            example_glossary,
             set_settings,
             download_models,
             cancel_download,

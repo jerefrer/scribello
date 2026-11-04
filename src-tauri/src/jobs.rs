@@ -41,7 +41,7 @@ pub struct Jobs {
 }
 
 impl Jobs {
-    pub fn start(app: AppHandle, store: Arc<Store>, wordlists: PathBuf, default_glossary: String) -> Self {
+    pub fn start(app: AppHandle, store: Arc<Store>, wordlists: PathBuf) -> Self {
         // Jobs left running or queued by a previous session cannot resume.
         if let Ok(list) = store.list() {
             for mut m in list.into_iter().filter(|m| matches!(m.status, Status::Queued | Status::Running)) {
@@ -61,7 +61,7 @@ impl Jobs {
                     for id in rx {
                         let cancel = Arc::new(AtomicBool::new(false));
                         *current.lock().unwrap() = Some((id.clone(), cancel.clone()));
-                        run_one(&mut engine, &app, &store, &wordlists, &default_glossary, &id, cancel);
+                        run_one(&mut engine, &app, &store, &wordlists, &id, cancel);
                         *current.lock().unwrap() = None;
                     }
                 })
@@ -126,7 +126,6 @@ fn run_one(
     app: &AppHandle,
     store: &Store,
     wordlists: &std::path::Path,
-    default_glossary: &str,
     id: &str,
     cancel: Arc<AtomicBool>,
 ) {
@@ -138,7 +137,7 @@ fn run_one(
     store.save_meta(&meta).ok();
     app.emit("job-status", &meta).ok();
 
-    let mut glossary = store.glossary(default_glossary);
+    let mut glossary = store.glossary();
     let terms = if meta.options.use_glossary { prioritised(&glossary.terms, &glossary.usage) } else { Vec::new() };
     let options = Options {
         language: meta.options.language.clone(),

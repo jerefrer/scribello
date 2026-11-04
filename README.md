@@ -1,15 +1,17 @@
 # Verba
 
 Free, open-source desktop app that turns a recording into an editable
-transcript, entirely on your computer. Built for transcribing Buddhist
-teachings, where Sanskrit and Tibetan terms trip up ordinary tools.
+transcript, entirely on your computer. For anyone: lectures, interviews,
+meetings, talks.
 
 - Drop an audio or video file, press **Transcribe**.
 - Whisper large-v3 (or the faster turbo model) running locally, on the GPU
   where available.
 - Speakers told apart automatically; rename them once, everywhere.
-- A glossary in your house spelling (IAST welcome) that guides recognition and
-  corrects spelling afterwards. Every correction is marked and revertible.
+- A glossary of your names and jargon, in your own spelling (diacritics
+  welcome), that guides recognition and corrects spelling afterwards. Every
+  correction is marked and revertible. It starts empty; a Buddhist vocabulary
+  list ships as an example.
 - Click any word to play from there; the spoken word is highlighted.
 - Global shortcuts drive playback while you type in Word.
 - Export to Word (.docx), text, or subtitles (.srt).

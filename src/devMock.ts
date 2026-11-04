@@ -88,6 +88,7 @@ let glossary: Glossary = {
   usage: { Rinpoche: 41, "saṃsāra": 12, "Śāntideva": 9 },
 };
 const setup = new URLSearchParams(location.search).has("setup");
+if (new URLSearchParams(location.search).has("noglossary")) glossary = { terms: [], usage: {} };
 
 mockWindows("main");
 mockIPC((cmd, args) => {
@@ -104,8 +105,8 @@ mockIPC((cmd, args) => {
     case "set_glossary":
       glossary = { ...glossary, terms: a.terms as string[] };
       return glossary;
-    case "default_glossary":
-      return glossary.terms;
+    case "example_glossary":
+      return ["Rinpoche", "saṃsāra", "Śāntideva", "Nāgārjuna", "bodhicitta"];
     case "set_settings":
       settings = a.settings as Settings;
       return null;

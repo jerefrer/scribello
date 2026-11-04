@@ -47,7 +47,7 @@ pub struct Meta {
     pub speaker_names: Vec<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Glossary {
     pub terms: Vec<String>,
@@ -145,11 +145,9 @@ impl Store {
         std::fs::remove_dir_all(self.dir(id)).context("could not delete the transcript")
     }
 
-    pub fn glossary(&self, default_terms: &str) -> Glossary {
-        read_json(&self.root.join("glossary.json")).unwrap_or_else(|_| Glossary {
-            terms: default_terms.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect(),
-            usage: Default::default(),
-        })
+    /// Empty until the user adds terms: the app is not tied to any field.
+    pub fn glossary(&self) -> Glossary {
+        read_json(&self.root.join("glossary.json")).unwrap_or_default()
     }
 
     pub fn save_glossary(&self, g: &Glossary) -> Result<()> {
