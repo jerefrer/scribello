@@ -204,3 +204,13 @@ input[type="range"].scrubber::-webkit-slider-thumb {
 .pulse-soft {
   animation: pulse-soft 1.6s ease-in-out infinite;
 }
+
+.transcript .find-match {
+  background: #f6dcc9;
+  border-radius: 2px;
+}
+
+.transcript .find-current {
+  background: #eab48f;
+  border-radius: 2px;
+}

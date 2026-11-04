@@ -99,9 +99,10 @@ export function wordAt(words: WordSpan[], t: number): WordSpan | null {
 /** Time of the timed word at or nearest before `pos`. */
 export function timeAtPos(state: EditorState, pos: number): number | null {
   const $pos = state.doc.resolve(pos);
-  const after = $pos.nodeAfter;
-  const before = $pos.nodeBefore;
-  for (const n of [after, before]) {
+  // Inside a word, nodeAfter is that word. Between nodes, a click at the end
+  // of a word lands here too: prefer the word before, then the one after.
+  const candidates = $pos.textOffset > 0 ? [$pos.nodeAfter] : [$pos.nodeBefore, $pos.nodeAfter];
+  for (const n of candidates) {
     const m = n?.marks.find((mk) => mk.type.name === "w");
     if (m && m.attrs.s != null) return m.attrs.s;
   }
@@ -274,5 +275,87 @@ export const TranscriptBehaviour = Extension.create<TranscriptOptions>({
     });
 
     return [highlight, labels];
+  },
+});
+
+// ---------- Find & replace ----------
+
+export interface Match {
+  from: number;
+  to: number;
+}
+
+interface SearchState {
+  query: string;
+  matches: Match[];
+  current: number;
+  deco: DecorationSet;
+}
+
+export const searchKey = new PluginKey<SearchState>("search");
+
+/** Case-insensitive matches of `query`, within paragraphs. */
+export function findMatches(doc: PMNode, query: string): Match[] {
+  const q = query.toLowerCase();
+  if (!q) return [];
+  const out: Match[] = [];
+  doc.forEach((block, offset) => {
+    const text = block.textContent.toLowerCase();
+    let i = text.indexOf(q);
+    while (i >= 0) {
+      // Paragraph content holds only text nodes, so offsets map one to one.
+      out.push({ from: offset + 1 + i, to: offset + 1 + i + q.length });
+      i = text.indexOf(q, i + q.length);
+    }
+  });
+  return out;
+}
+
+function searchDecos(doc: PMNode, matches: Match[], current: number) {
+  return DecorationSet.create(
+    doc,
+    matches.map((m, i) => Decoration.inline(m.from, m.to, { class: i === current ? "find-current" : "find-match" })),
+  );
+}
+
+export function setSearch(view: EditorView, query: string, current = 0) {
+  view.dispatch(view.state.tr.setMeta(searchKey, { query, current }).setMeta("addToHistory", false));
+}
+
+/** Replace every match, keeping each word's timing. Returns the count. */
+export function replaceAll(view: EditorView, query: string, replacement: string): number {
+  const { state } = view;
+  const matches = findMatches(state.doc, query);
+  const tr = state.tr;
+  for (const m of matches.slice().reverse()) {
+    if (replacement === "") tr.delete(m.from, m.to);
+    else tr.replaceWith(m.from, m.to, state.schema.text(replacement, state.doc.nodeAt(m.from)?.marks ?? []));
+  }
+  if (matches.length) view.dispatch(tr);
+  return matches.length;
+}
+
+export const SearchHighlight = Extension.create({
+  name: "searchHighlight",
+  addProseMirrorPlugins() {
+    return [
+      new Plugin<SearchState>({
+        key: searchKey,
+        state: {
+          init: () => ({ query: "", matches: [], current: 0, deco: DecorationSet.empty }),
+          apply(tr, prev) {
+            const meta = tr.getMeta(searchKey) as { query: string; current: number } | undefined;
+            if (!meta && !tr.docChanged) return prev;
+            const query = meta?.query ?? prev.query;
+            const matches = findMatches(tr.doc, query);
+            const current = Math.min(meta?.current ?? prev.current, Math.max(0, matches.length - 1));
+            return { query, matches, current, deco: searchDecos(tr.doc, matches, current) };
+          },
+        },
+        props: {
+          decorations: (state) => searchKey.getState(state)?.deco,
+        },
+      }),
+    ];
   },
 });

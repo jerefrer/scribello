@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Download, MoreHorizontal, RotateCcw, Trash2, X } from "lucide-react";
+import { AlertCircle, Download, MoreHorizontal, RotateCcw, Search, Trash2, X } from "lucide-react";
 import type { JSONContent } from "@tiptap/core";
 import { api, AUDIO_EXTENSIONS, type Meta, type TranscriptData } from "../lib/api";
 import { docToExport, transcriptToDoc } from "../lib/doc";
@@ -8,6 +8,7 @@ import { clock, humanDuration } from "../lib/format";
 import { useI18n, type Key } from "../lib/i18n";
 import { useApp, type LiveJob } from "../state";
 import { ExportDialog } from "../editor/ExportDialog";
+import { FindBar } from "../editor/FindBar";
 import { PlayerBar } from "../editor/PlayerBar";
 import { TranscriptEditor, type EditorHandle } from "../editor/TranscriptEditor";
 import { useGlobalShortcuts } from "../editor/useGlobalShortcuts";
@@ -230,6 +231,18 @@ function EditorView({ meta, data, onRelocated }: { meta: Meta; data: TranscriptD
   const editorRef = useRef<EditorHandle>(null);
   const [exporting, setExporting] = useState(false);
   const [menu, setMenu] = useState<DOMRect | null>(null);
+  const [finding, setFinding] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setFinding(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const initial = useMemo<JSONContent>(
     () => (data.doc as JSONContent | null) ?? (data.result ? transcriptToDoc(data.result) : { type: "doc", content: [{ type: "paragraph" }] }),
@@ -263,6 +276,13 @@ function EditorView({ meta, data, onRelocated }: { meta: Meta; data: TranscriptD
     <div className="flex h-full flex-col">
       <TopBar meta={meta} editableTitle>
         <span className="mr-2 text-xs text-muted">{meta.duration ? clock(meta.duration) : ""}</span>
+        <button
+          onClick={() => setFinding(true)}
+          title={t("editor.find")}
+          className="flex h-7 w-7 items-center justify-center rounded-md text-ink-soft hover:bg-sunk"
+        >
+          <Search size={15} />
+        </button>
         <Button size="sm" variant="secondary" onClick={() => setExporting(true)}>
           <Download size={14} />
           {t("editor.export")}
@@ -274,6 +294,7 @@ function EditorView({ meta, data, onRelocated }: { meta: Meta; data: TranscriptD
           <MoreHorizontal size={17} />
         </button>
       </TopBar>
+      {finding && editorRef.current?.editor && <FindBar editor={editorRef.current.editor} onClose={() => setFinding(false)} />}
       {!data.audioExists && (
         <div className="flex flex-none items-center justify-center gap-3 border-b border-line bg-accent-soft/50 px-6 py-2 text-[13px] text-ink-soft">
           {t("editor.audioMissing")}

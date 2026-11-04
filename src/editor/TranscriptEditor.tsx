@@ -6,6 +6,7 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState }
 import { Undo2 } from "lucide-react";
 import { useI18n } from "../lib/i18n";
 import {
+  SearchHighlight,
   indexWords,
   refreshLabels,
   setActiveWord,
@@ -73,6 +74,7 @@ export const TranscriptEditor = forwardRef<EditorHandle, Props>(function Transcr
       Text,
       WordMark,
       UndoRedo,
+      SearchHighlight,
       TranscriptBehaviour.configure({
         speakerName: (i) => namesRef.current[i]?.trim() || t("editor.speaker", { n: i + 1 }),
         speakerColor: (i) => SPEAKER_COLORS[i % SPEAKER_COLORS.length],
