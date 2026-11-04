@@ -1,6 +1,6 @@
 // Small shared building blocks. Styling follows the tokens in styles.css.
 
-import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 
@@ -44,13 +44,17 @@ export function IconButton({
   );
 }
 
+/** A labelled group. Not a <label>: it may hold several buttons, which would all take the label as their name. */
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  const id = useId();
   return (
-    <label className="block">
-      <span className="mb-1.5 block text-[13px] font-medium text-ink-soft">{label}</span>
+    <div role="group" aria-labelledby={id} className="block">
+      <span id={id} className="mb-1.5 block text-[13px] font-medium text-ink-soft">
+        {label}
+      </span>
       {children}
       {hint && <span className="mt-1.5 block text-xs text-muted">{hint}</span>}
-    </label>
+    </div>
   );
 }
 
