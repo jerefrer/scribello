@@ -1,39 +1,114 @@
-# Verba
+<p align="center">
+  <img src="docs/icon.png" alt="Scribello" width="160" />
+</p>
 
-Free, open-source desktop app that turns a recording into an editable
-transcript, entirely on your computer. For anyone: lectures, interviews,
-meetings, talks.
+<h1 align="center">Scribello</h1>
 
-- Drop an audio or video file, press **Transcribe**.
-- Whisper large-v3 (or the faster turbo model) running locally, on the GPU
-  where available.
-- Speakers told apart automatically; rename them once, everywhere.
-- A glossary of your names and jargon, in your own spelling (diacritics
-  welcome), that guides recognition and corrects spelling afterwards. Every
-  correction is marked and revertible. It starts empty; a Buddhist vocabulary
-  list ships as an example.
-- Click any word to play from there; the spoken word is highlighted.
-- Global shortcuts drive playback while you type in Word.
-- Export to Word (.docx), text, or subtitles (.srt).
+<p align="center">
+  <em>Your recordings, written out — privately, on your own computer.</em>
+</p>
 
-Design: [docs/design.md](docs/design.md). Decisions: [DECISIONS.md](DECISIONS.md).
-The glossary approach is backed by [benchmark/README.md](benchmark/README.md).
+<p align="center">
+  <a href="https://github.com/jerefrer/scribello/releases/latest"><img src="https://img.shields.io/github/v/release/jerefrer/scribello?style=flat-square&label=download&color=b9562a" alt="Latest release" /></a>
+  <img src="https://img.shields.io/badge/macOS%20·%20Windows%20·%20Linux-5c524a?style=flat-square" alt="macOS, Windows, Linux" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5c524a?style=flat-square" alt="MIT licence" /></a>
+  <img src="https://img.shields.io/badge/100%25-offline-4f7a52?style=flat-square" alt="Works offline" />
+</p>
 
-## Status
+<p align="center">
+  <a href="https://github.com/jerefrer/scribello/releases/latest"><strong>Download Scribello →</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://jerefrer.github.io/scribello/">Website</a>
+</p>
 
-macOS (Apple Silicon) first. Windows and Linux build from the same code but
-are untested.
+<p align="center">
+  <img src="docs/screenshot-editor.png" alt="Scribello: a transcript with two named speakers, glossary corrections underlined, and the word being spoken highlighted" width="860" />
+</p>
 
-## Develop
+---
 
-Requirements: Rust (stable, 1.90+), Node 20+, CMake, Xcode command-line tools.
+Drop an interview, a lecture, a meeting or a podcast into Scribello. A few
+minutes later you have a clean transcript: who said what, every name spelled
+the way you spell it, and every word linked to the moment it was spoken.
+
+Nothing leaves your computer. No account, no subscription, no upload.
+
+## What it does
+
+- **Drag, drop, done.** Any audio or video file — MP3, M4A, WAV, MP4, MOV and more.
+- **Top-quality recognition, locally.** Whisper large-v3 runs on your own machine, on the graphics chip when there is one. A faster model is one click away.
+- **Speakers told apart.** Paragraphs are labelled by voice. Name a speaker once and it changes everywhere.
+- **A glossary that knows your words.** Add the names, jargon and foreign terms of your field. Scribello listens for them and spells them exactly as you wrote them, diacritics included. Every correction is underlined and can be undone in one click.
+- **Edit like a document, listen like a player.** Click any word to hear it; the word being spoken is highlighted as the audio plays.
+- **Type in Word, drive the audio from anywhere.** Global shortcuts play, pause and skip back while you work in another app.
+- **Export** to Word (.docx), plain text or subtitles (.srt), with or without timestamps and speaker names.
+- **Find anything.** Search every transcript at once, accents and capitals ignored.
+- **Stays up to date by itself.** New versions download quietly in the background.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshot-progress.png" alt="A transcription in progress with its live preview" /></td>
+    <td width="50%"><img src="docs/screenshot-glossary.png" alt="The glossary of names and terms" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Follow the transcription as it happens</sub></td>
+    <td align="center"><sub>Teach it the names and terms you use</sub></td>
+  </tr>
+</table>
+
+## Install
+
+Download the installer for your system from the
+[latest release](https://github.com/jerefrer/scribello/releases/latest):
+
+| System | File |
+| --- | --- |
+| macOS (Apple Silicon) | `.dmg` — open it and drag Scribello into Applications |
+| Windows 10 and 11 | `.exe` setup |
+| Linux | `.AppImage` or `.deb` |
+
+On first launch Scribello downloads its speech model once (1.6 GB for the fast
+model, 3.1 GB for the most accurate one). After that it works without an
+internet connection.
+
+> [!NOTE]
+> Windows and Linux builds come from the same code but have been tested less
+> than the Mac version. Reports are welcome in the
+> [issues](https://github.com/jerefrer/scribello/issues).
+
+## The glossary
+
+Speech recognition stumbles on proper names and specialist vocabulary.
+Scribello's glossary fixes this in two ways: the terms you use most are given
+to the model as a hint before it listens, and every term is then used to
+correct close misspellings in the result (`Dvorak` → `Dvořák`). Common words
+are protected, so the glossary never turns an ordinary word into a name.
+
+The glossary starts empty. Add terms one by one, or import a text file with one
+term per line. A Buddhist vocabulary (Sanskrit and Tibetan terms) ships as a
+ready-made example. The approach is measured in [`benchmark/`](benchmark/README.md).
+
+## For developers
+
+Scribello is a [Tauri 2](https://tauri.app) app: a React interface over a Rust
+engine built on [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx).
+
+<details>
+<summary><strong>Build from source</strong></summary>
+
+<br />
+
+Requirements: Rust 1.90+, Node 20+, CMake, and the Xcode command-line tools on macOS
+(the Vulkan SDK on Windows and Linux).
 
 ```bash
 npm install
-npm run tauri dev        # the app
-npm run dev              # the interface alone in a browser, with mock data
+npm run tauri dev        # the app, with live reload
+npm run dev              # the interface alone in a browser, with demo data
 npm test                 # interface tests
 cd src-tauri && cargo test --lib   # engine tests
+npm run tauri build      # installers in src-tauri/target/release/bundle
 ```
 
 Run the engine without the interface:
@@ -43,18 +118,49 @@ cd src-tauri
 cargo run --release --example transcribe -- path/to/audio.mp3 [fast] [speakers]
 ```
 
-Models are downloaded on first use into the app data folder
-(`~/Library/Application Support/me.frerejeremy.verba/models` on macOS).
+Models live in the app data folder
+(`~/Library/Application Support/me.frerejeremy.scribello/models` on macOS).
+Design notes are in [`docs/design.md`](docs/design.md) and the reasoning behind
+technical choices in [`DECISIONS.md`](DECISIONS.md).
 
-## Build
+</details>
 
-```bash
-npm run tauri build      # .app and .dmg in src-tauri/target/release/bundle
-```
+<details>
+<summary><strong>Releasing</strong></summary>
 
-## Licences
+<br />
 
-Code: MIT. Bundled word lists (spelling-correction guard): CC BY-SA 4.0, see
-`src-tauri/resources/wordlists/SOURCE.md`. Models are downloaded from their
-publishers: Whisper (MIT), pyannote segmentation 3.0 (MIT), 3D-Speaker ERes2Net
-(Apache 2.0).
+Push a `v*` tag. The [build workflow](.github/workflows/build.yml) builds the
+installers for the three systems and drafts a release with a signed
+`latest.json`; publishing the draft delivers the update to every installed copy.
+
+</details>
+
+## Credits
+
+Scribello stands on the shoulders of
+[Whisper](https://github.com/openai/whisper) and
+[whisper.cpp](https://github.com/ggml-org/whisper.cpp),
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with the
+[pyannote](https://github.com/pyannote/pyannote-audio) segmentation and
+[3D-Speaker](https://github.com/modelscope/3D-Speaker) models,
+[Tauri](https://tauri.app), [TipTap](https://tiptap.dev) and
+[FrequencyWords](https://github.com/hermitdave/FrequencyWords).
+
+Code under the [MIT licence](LICENSE). The bundled word lists are CC BY-SA 4.0
+(see [`SOURCE.md`](src-tauri/resources/wordlists/SOURCE.md)); models are
+downloaded from their publishers under their own licences (MIT, Apache 2.0).
+
+## Support
+
+Scribello is free. If it earns its place in your work, you can
+[support my work](https://frerejeremy.me). I hope that the tools I build will
+help the Dharma flourish — translation, publication, the practical work that
+surrounds them. I also back a few other causes and organizations I believe in.
+
+<p>
+  <a href="https://github.com/sponsors/jerefrer"><img src="https://img.shields.io/badge/Sponsor-on%20GitHub-ea4aaa?style=flat-square&logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub" /></a>
+  <a href="https://buymeacoffee.com/frerejeremy"><img src="https://img.shields.io/badge/Buy%20me%20a-coffee-ffdd00?style=flat-square&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee" /></a>
+</p>
+
+<a href="https://frerejeremy.me"><img src="docs/avatar.png" alt="" width="20" height="20" align="middle" /></a>&nbsp;<a href="https://frerejeremy.me"><em>Jérémy Frère</em></a>
