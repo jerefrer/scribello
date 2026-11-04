@@ -58,14 +58,13 @@ Nothing leaves your computer. No account, no subscription, no upload.
 
 ## Install
 
-Download the installer for your system from the
-[latest release](https://github.com/jerefrer/scribello/releases/latest):
-
-| System | File |
+| System | Download |
 | --- | --- |
-| macOS (Apple Silicon) | `.dmg` — open it and drag Scribello into Applications |
-| Windows 10 and 11 | `.exe` setup |
-| Linux | `.AppImage` or `.deb` |
+| **macOS** 12 or later, Apple Silicon and Intel | [Scribello-macOS.dmg](https://github.com/jerefrer/scribello/releases/latest/download/Scribello-macOS.dmg) — open it and drag Scribello into Applications |
+| **Windows** 10 and 11 | [Scribello-Windows-setup.exe](https://github.com/jerefrer/scribello/releases/latest/download/Scribello-Windows-setup.exe) |
+| **Linux** | [Scribello-Linux.AppImage](https://github.com/jerefrer/scribello/releases/latest/download/Scribello-Linux.AppImage) or [.deb](https://github.com/jerefrer/scribello/releases/latest/download/Scribello-Linux.deb) |
+
+All versions are on the [releases page](https://github.com/jerefrer/scribello/releases).
 
 On first launch Scribello downloads its speech model once (1.6 GB for the fast
 model, 3.1 GB for the most accurate one). After that it works without an
