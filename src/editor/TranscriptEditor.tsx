@@ -13,7 +13,7 @@ import {
   SpeakerParagraph,
   TranscriptBehaviour,
   TranscriptDocument,
-  wordAt,
+  activeWord,
   WordMark,
   type WordSpan,
 } from "./extensions";
@@ -65,6 +65,8 @@ export const TranscriptEditor = forwardRef<EditorHandle, Props>(function Transcr
   onSaveRef.current = onSave;
   const editorRef = useRef<Editor | null>(null);
   const words = useRef<WordSpan[]>([]);
+  /** Start of the word last clicked, kept highlighted through an imprecise seek. */
+  const seekPin = useRef<number | null>(null);
   const wordsDirty = useRef(true);
 
   const extensions = useMemo(
@@ -79,6 +81,7 @@ export const TranscriptEditor = forwardRef<EditorHandle, Props>(function Transcr
         speakerName: (i) => namesRef.current[i]?.trim() || t("editor.speaker", { n: i + 1 }),
         speakerColor: (i) => SPEAKER_COLORS[i % SPEAKER_COLORS.length],
         onSeek: (time) => {
+          seekPin.current = time;
           playerRef.current.seek(time);
         },
         onSpeakerClick: (pos, speaker, rect) => setSpeakerMenu({ pos, speaker, rect }),
@@ -137,7 +140,8 @@ export const TranscriptEditor = forwardRef<EditorHandle, Props>(function Transcr
         wordsDirty.current = false;
       }
       const audio = playerRef.current.audio;
-      const w = wordAt(words.current, audio.currentTime);
+      const { word: w, pin } = activeWord(words.current, audio.currentTime, seekPin.current);
+      seekPin.current = pin;
       setActiveWord(editor.view, w);
       if (w && !audio.paused && Date.now() - lastUserScroll.current > FOLLOW_PAUSE_MS) follow(editor, w.from);
       raf = requestAnimationFrame(tick);

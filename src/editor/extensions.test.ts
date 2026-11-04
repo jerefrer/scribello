@@ -4,7 +4,7 @@ import Text from "@tiptap/extension-text";
 import { Node as PMNode } from "@tiptap/pm/model";
 import { transcriptToDoc } from "../lib/doc";
 import { EditorState } from "@tiptap/pm/state";
-import { findMatches, indexWords, SpeakerParagraph, timeAtPos, TranscriptDocument, wordAt, WordMark } from "./extensions";
+import { activeWord, findMatches, indexWords, SpeakerParagraph, timeAtPos, TranscriptDocument, wordAt, WordMark } from "./extensions";
 
 const schema = getSchema([TranscriptDocument, SpeakerParagraph, Text, WordMark]);
 
@@ -67,6 +67,37 @@ describe("wordAt", () => {
 
     // Assert
     expect(w).toBeNull();
+  });
+});
+
+describe("activeWord", () => {
+  const words = indexWords(doc());
+
+  it("should keep the clicked word when the audio settles slightly before it", () => {
+    // Act: clicked "Śāntideva" (0.6), the decoder reports 0.55 after seeking
+    const r = activeWord(words, 0.55, 0.6);
+
+    // Assert
+    expect(r.word?.s).toBe(0.6);
+    expect(r.pin).toBe(0.6);
+  });
+
+  it("should release the pin once playback passes the clicked word", () => {
+    // Act
+    const r = activeWord(words, 5.1, 0.6);
+
+    // Assert
+    expect(r.word?.s).toBe(5);
+    expect(r.pin).toBeNull();
+  });
+
+  it("should release the pin when the user skips far back", () => {
+    // Act
+    const r = activeWord(words, 0.1, 5.4);
+
+    // Assert
+    expect(r.word?.s).toBe(0);
+    expect(r.pin).toBeNull();
   });
 });
 

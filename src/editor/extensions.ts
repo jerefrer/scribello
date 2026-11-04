@@ -96,6 +96,23 @@ export function wordAt(words: WordSpan[], t: number): WordSpan | null {
   return t - w.e > 1.5 ? null : w;
 }
 
+/** How far before a clicked word the decoder may land after seeking (MP3 seeks are approximate). */
+const SEEK_SLACK = 0.75;
+
+/**
+ * The word to highlight at time t. `pin` is the start of a word the user just
+ * clicked: it stays highlighted while the audio sits just before it or inside
+ * it, so an imprecise seek does not jump the highlight back to the previous
+ * word. Returns the pin to keep, or null once playback has moved on.
+ */
+export function activeWord(words: WordSpan[], t: number, pin: number | null): { word: WordSpan | null; pin: number | null } {
+  if (pin !== null) {
+    const clicked = wordAt(words, pin);
+    if (clicked && t >= pin - SEEK_SLACK && t < clicked.e) return { word: clicked, pin };
+  }
+  return { word: wordAt(words, t), pin: null };
+}
+
 /** Time of the timed word at or nearest before `pos`. */
 export function timeAtPos(state: EditorState, pos: number): number | null {
   const $pos = state.doc.resolve(pos);
