@@ -44,3 +44,29 @@
 **Revisit if:** Contributors join.
 
 ---
+## 2026-11-04 — Vendor whisper-rs-sys with a one-line whisper.cpp fix
+**Chosen:** `src-tauri/vendor/whisper-rs-sys` (0.15.0) via `[patch.crates-io]`, with `median_filter` passing short segments through instead of `WHISPER_ASSERT` aborting.
+**Alternatives:** Disable DTW word timestamps (coarser click-to-seek); wait for upstream.
+**Why:** The assertion killed the whole process on a 12-minute real recording once repetition retries produced very short segments. DTW timing is what makes word-level click-to-seek precise.
+**Trade-offs:** 13 MB of vendored source; must be re-applied when upgrading whisper-rs.
+**Revisit if:** An upstream whisper-rs-sys release fixes `median_filter`.
+
+---
+
+## 2026-11-04 — Speaker detection tuning
+**Chosen:** Clustering threshold 0.75; voices with under 8 s or 2 % of total talk are folded into the nearest real speaker; speakers are assigned per sentence, not per word; 4 CPU threads for diarization.
+**Alternatives:** sherpa-onnx defaults (threshold 0.5, per-word assignment).
+**Why:** On a 12-minute TIB+ENG Q&A, defaults gave 21–31 "speakers", most under 3 s, and sentences cut between voices. Tuned: 6 speakers, readable paragraphs. More threads slowed the whole job (190 s → 271 s) by competing with Whisper.
+**Trade-offs:** Two similar voices may merge; a genuine one-word interjection may be attributed to the surrounding speaker. Users can set the exact count, and reassign paragraphs in the editor.
+**Revisit if:** Testers report merged speakers often; then expose a sensitivity setting or try another embedding model.
+
+---
+
+## 2026-11-04 — Repetition-loop rule
+**Chosen:** Loop = a phrase of 8+ words repeated twice in a row, or a shorter phrase 3+ times over 12+ words. On detection the chunk is re-decoded without prompt at temperature 0.4; the less repetitive result is kept and leftover repeats are collapsed.
+**Alternatives:** Compression-ratio threshold only (whisper.cpp built-in).
+**Why:** A real recording produced a 25-word sentence repeated ~10 times that the built-in fallback did not catch.
+**Trade-offs:** A speaker genuinely repeating a long sentence verbatim would be shortened.
+**Revisit if:** Users report missing repeated text.
+
+---

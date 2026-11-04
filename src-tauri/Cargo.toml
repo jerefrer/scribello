@@ -18,10 +18,32 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-global-shortcut = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sherpa-onnx = "2.0.1"
+symphonia = { version = "0.5", features = ["all"] }
+rubato = "0.16"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "sync"] }
+futures-util = "0.3"
+thiserror = "2"
+anyhow = "1"
+strsim = "0.11"
+unicode-normalization = "0.1"
+uuid = { version = "1", features = ["v4"] }
+bzip2 = "0.5"
+tar = "0.4"
+log = "0.4"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16", features = ["metal"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+whisper-rs = { version = "0.16", features = ["vulkan"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
@@ -31,3 +53,8 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# whisper.cpp with a one-line fix for a DTW assertion that aborts on very short
+# segments; see vendor/whisper-rs-sys/VERBA_PATCH.md.
+[patch.crates-io]
+whisper-rs-sys = { path = "vendor/whisper-rs-sys" }
