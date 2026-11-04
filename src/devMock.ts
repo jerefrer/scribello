@@ -134,6 +134,33 @@ mockIPC((cmd, args) => {
 }, { shouldMockEvents: true });
 mockConvertFileSrc("macos");
 
+// A silent recording as long as the demo transcript says, so the player,
+// click-to-listen and the highlight really work in the browser.
+const silence = URL.createObjectURL(silentWav(1512));
+(window as unknown as { __TAURI_INTERNALS__: { convertFileSrc: () => string } }).__TAURI_INTERNALS__.convertFileSrc = () => silence;
+
+function silentWav(seconds: number): Blob {
+  const rate = 3000;
+  const n = rate * seconds;
+  const buf = new ArrayBuffer(44 + n);
+  const v = new DataView(buf);
+  const ascii = (o: number, s: string) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  ascii(0, "RIFF");
+  v.setUint32(4, 36 + n, true);
+  ascii(8, "WAVEfmt ");
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); // PCM
+  v.setUint16(22, 1, true); // mono
+  v.setUint32(24, rate, true);
+  v.setUint32(28, rate, true);
+  v.setUint16(32, 1, true);
+  v.setUint16(34, 8, true);
+  ascii(36, "data");
+  v.setUint32(40, n, true);
+  new Uint8Array(buf, 44).fill(128);
+  return new Blob([buf], { type: "audio/wav" });
+}
+
 
 // Simulate a running job's progress events.
 import("@tauri-apps/api/event").then(({ emit }) => {
