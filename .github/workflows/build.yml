@@ -35,6 +35,12 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      # whisper.cpp's Vulkan shader build nests deep CMake folders; under the
+      # default target dir MSBuild's file tracker exceeds the 260-char path limit.
+      - name: Short build folder on Windows
+        if: runner.os == 'Windows'
+        run: echo "CARGO_TARGET_DIR=C:\t" >> $env:GITHUB_ENV
+
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
