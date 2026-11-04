@@ -1,0 +1,307 @@
+import { open } from "@tauri-apps/plugin-dialog";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertCircle, Download, MoreHorizontal, RotateCcw, Trash2, X } from "lucide-react";
+import type { JSONContent } from "@tiptap/core";
+import { api, AUDIO_EXTENSIONS, type Meta, type TranscriptData } from "../lib/api";
+import { docToExport, transcriptToDoc } from "../lib/doc";
+import { clock, humanDuration } from "../lib/format";
+import { useI18n, type Key } from "../lib/i18n";
+import { useApp, type LiveJob } from "../state";
+import { ExportDialog } from "../editor/ExportDialog";
+import { PlayerBar } from "../editor/PlayerBar";
+import { TranscriptEditor, type EditorHandle } from "../editor/TranscriptEditor";
+import { useGlobalShortcuts } from "../editor/useGlobalShortcuts";
+import { usePlayer } from "../editor/usePlayer";
+import { Button, Modal, Popover, ProgressBar } from "./ui";
+
+export function TranscriptView({ id }: { id: string }) {
+  const { transcripts, live } = useApp();
+  const meta = transcripts.find((m) => m.id === id);
+  if (!meta) return null;
+  switch (meta.status) {
+    case "done":
+      return <DoneView meta={meta} />;
+    case "running":
+    case "queued":
+      return <ProgressView meta={meta} job={live[id]} />;
+    default:
+      return <StoppedView meta={meta} />;
+  }
+}
+
+function TopBar({ meta, children, editableTitle = false }: { meta: Meta; children?: React.ReactNode; editableTitle?: boolean }) {
+  const { updateMeta } = useApp();
+  const [title, setTitle] = useState(meta.title);
+  useEffect(() => setTitle(meta.title), [meta.title]);
+  const commit = async () => {
+    const next = title.trim();
+    if (!next || next === meta.title) return setTitle(meta.title);
+    updateMeta(await api.updateMeta(meta.id, { title: next }));
+  };
+  return (
+    <div className="drag flex h-[52px] flex-none items-center gap-3 border-b border-line px-6" data-tauri-drag-region>
+      {editableTitle ? (
+        <input
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+          className="min-w-0 flex-1 rounded-md bg-transparent px-1.5 py-1 text-[14.5px] font-medium text-ink outline-none hover:bg-sunk focus:bg-panel focus:ring-1 focus:ring-line-strong"
+          style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+        />
+      ) : (
+        <div className="min-w-0 flex-1 truncate px-1.5 text-[14.5px] font-medium">{meta.title}</div>
+      )}
+      <div className="flex items-center gap-1.5" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// ---------- In progress ----------
+
+function ProgressView({ meta, job }: { meta: Meta; job?: LiveJob }) {
+  const { t, lang } = useI18n();
+  const previewRef = useRef<HTMLDivElement>(null);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const i = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(i);
+  }, []);
+  useEffect(() => {
+    const el = previewRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [job?.words.length]);
+
+  const fraction = job?.fraction ?? 0;
+  let remaining: string | null = null;
+  if (job?.transcribingSince && fraction - job.fractionAtTranscribing > 0.03) {
+    const elapsed = (now - job.transcribingSince) / 1000;
+    const rate = (fraction - job.fractionAtTranscribing) / elapsed;
+    const left = (1 - fraction) / rate;
+    remaining = left < 60 ? t("progress.remaining", { time: "1 min" }) : t("progress.remaining", { time: humanDuration(left) });
+  }
+
+  return (
+    <div className="flex h-full flex-col">
+      <TopBar meta={meta}>
+        <Button size="sm" variant="ghost" onClick={() => api.cancelTranscription(meta.id)}>
+          <X size={14} />
+          {t("progress.cancel")}
+        </Button>
+      </TopBar>
+      <div className="flex min-h-0 flex-1 flex-col items-center overflow-hidden px-10 pt-14">
+        <div className="fade-in w-full max-w-[640px]">
+          {meta.status === "queued" ? (
+            <p className="text-center text-ink-soft">{t("progress.queued")}</p>
+          ) : (
+            <>
+              <div className="flex items-baseline justify-between">
+                <h2 className="font-serif text-[22px] font-medium tracking-tight">
+                  {t(`progress.${job?.stage ?? "loadingModel"}` as Key)}
+                </h2>
+                <span className="text-[15px] tabular-nums text-ink-soft">{Math.floor(fraction * 100)} %</span>
+              </div>
+              <ProgressBar value={fraction} className="mt-3 h-2" />
+              <div className="mt-2.5 flex justify-between text-[13px] text-muted">
+                <span>{remaining ?? (job?.stage === "transcribing" ? t("progress.estimating") : "")}</span>
+                <span>{job?.language ? t("progress.language", { language: languageName(job.language, lang) }) : ""}</span>
+              </div>
+            </>
+          )}
+        </div>
+        {job && job.words.length > 0 && (
+          <div className="relative mt-10 min-h-0 w-full max-w-[640px] flex-1">
+            <div className="mb-2 text-[11.5px] font-semibold uppercase tracking-wide text-muted">{t("progress.preview")}</div>
+            <div ref={previewRef} className="scroll h-full overflow-y-auto pb-24 font-serif text-[16px] leading-[1.75] text-ink-soft">
+              {job.words.map((w, i) => (
+                <span key={i} className={w.heard ? "underline decoration-accent decoration-dotted underline-offset-4" : ""}>
+                  {w.text}{" "}
+                </span>
+              ))}
+            </div>
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-paper to-transparent" />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function languageName(code: string, lang: string) {
+  try {
+    const name = new Intl.DisplayNames([lang], { type: "language" }).of(code);
+    return name ? name.charAt(0).toUpperCase() + name.slice(1) : code;
+  } catch {
+    return code;
+  }
+}
+
+// ---------- Failed / cancelled ----------
+
+function StoppedView({ meta }: { meta: Meta }) {
+  const { t } = useI18n();
+  const { updateMeta } = useApp();
+  const [details, setDetails] = useState(false);
+  const interrupted = meta.error === "interrupted";
+  return (
+    <div className="flex h-full flex-col">
+      <TopBar meta={meta}>
+        <DeleteButton meta={meta} />
+      </TopBar>
+      <div className="flex flex-1 items-start justify-center px-10 pt-20">
+        <div className="fade-in w-full max-w-[520px] rounded-[18px] bg-panel p-8 shadow-[var(--shadow-card)]">
+          <div className="flex items-center gap-3">
+            {meta.status === "failed" && <AlertCircle size={22} className="text-danger" />}
+            <h2 className="font-serif text-[21px] font-medium tracking-tight">
+              {meta.status === "cancelled" ? t("cancelled.title") : t("failed.title")}
+            </h2>
+          </div>
+          {interrupted && <p className="mt-3 text-[14px] text-ink-soft">{t("failed.interrupted")}</p>}
+          {meta.status === "failed" && !interrupted && meta.error && (
+            <div className="mt-4">
+              <button className="text-[13px] font-medium text-ink-soft hover:text-ink" onClick={() => setDetails(!details)}>
+                {t("failed.details")}
+              </button>
+              {details && <pre className="mt-2 whitespace-pre-wrap rounded-lg bg-sunk p-3 text-xs text-ink-soft">{meta.error}</pre>}
+            </div>
+          )}
+          <Button variant="primary" className="mt-6" onClick={async () => updateMeta(await api.retryTranscription(meta.id))}>
+            <RotateCcw size={15} />
+            {t("failed.retry")}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DeleteButton({ meta }: { meta: Meta }) {
+  const { t } = useI18n();
+  const { removeTranscript } = useApp();
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <>
+      <Button size="sm" variant="ghost" onClick={() => setConfirm(true)}>
+        <Trash2 size={14} />
+        {t("delete")}
+      </Button>
+      <Modal open={confirm} onClose={() => setConfirm(false)} width={400}>
+        <div className="p-6">
+          <p className="text-[14.5px] leading-relaxed">{t("delete.confirm", { title: meta.title })}</p>
+          <div className="mt-6 flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setConfirm(false)}>
+              {t("delete.no")}
+            </Button>
+            <Button
+              variant="danger"
+              onClick={async () => {
+                await api.deleteTranscript(meta.id);
+                removeTranscript(meta.id);
+              }}
+            >
+              {t("delete.yes")}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </>
+  );
+}
+
+// ---------- Done: editor ----------
+
+function DoneView({ meta }: { meta: Meta }) {
+  const [data, setData] = useState<TranscriptData | null>(null);
+  useEffect(() => {
+    api.getTranscript(meta.id).then(setData);
+  }, [meta.id]);
+  if (!data) return <TopBar meta={meta} />;
+  return <EditorView meta={meta} data={data} onRelocated={() => api.getTranscript(meta.id).then(setData)} />;
+}
+
+function EditorView({ meta, data, onRelocated }: { meta: Meta; data: TranscriptData; onRelocated: () => void }) {
+  const { t } = useI18n();
+  const { info, updateMeta } = useApp();
+  const settings = info?.settings;
+  const player = usePlayer(data.audioExists ? meta.audioPath : null);
+  useGlobalShortcuts(player, settings);
+  const editorRef = useRef<EditorHandle>(null);
+  const [exporting, setExporting] = useState(false);
+  const [menu, setMenu] = useState<DOMRect | null>(null);
+
+  const initial = useMemo<JSONContent>(
+    () => (data.doc as JSONContent | null) ?? (data.result ? transcriptToDoc(data.result) : { type: "doc", content: [{ type: "paragraph" }] }),
+    [data],
+  );
+
+  const onSave = useCallback((doc: JSONContent) => api.saveDoc(meta.id, doc), [meta.id]);
+  const onSpeakerNames = useCallback(
+    async (names: string[]) => {
+      updateMeta({ ...meta, speakerNames: names });
+      updateMeta(await api.updateMeta(meta.id, { speakerNames: names }));
+    },
+    [meta, updateMeta],
+  );
+
+  const buildExport = () => {
+    editorRef.current?.flush();
+    const doc = editorRef.current?.editor?.getJSON() ?? initial;
+    return docToExport(doc, meta.title, meta.duration ?? null, meta.speakerNames, (n) => t("editor.speaker", { n }));
+  };
+
+  const locate = async () => {
+    const picked = await open({ multiple: false, filters: [{ name: "Audio", extensions: AUDIO_EXTENSIONS }] });
+    if (typeof picked === "string") {
+      updateMeta(await api.updateMeta(meta.id, { audioPath: picked }));
+      onRelocated();
+    }
+  };
+
+  return (
+    <div className="flex h-full flex-col">
+      <TopBar meta={meta} editableTitle>
+        <span className="mr-2 text-xs text-muted">{meta.duration ? clock(meta.duration) : ""}</span>
+        <Button size="sm" variant="secondary" onClick={() => setExporting(true)}>
+          <Download size={14} />
+          {t("editor.export")}
+        </Button>
+        <button
+          onClick={(e) => setMenu((e.currentTarget as HTMLElement).getBoundingClientRect())}
+          className="flex h-7 w-7 items-center justify-center rounded-md text-ink-soft hover:bg-sunk"
+        >
+          <MoreHorizontal size={17} />
+        </button>
+      </TopBar>
+      {!data.audioExists && (
+        <div className="flex flex-none items-center justify-center gap-3 border-b border-line bg-accent-soft/50 px-6 py-2 text-[13px] text-ink-soft">
+          {t("editor.audioMissing")}
+          <Button size="sm" variant="secondary" onClick={locate}>
+            {t("editor.locate")}
+          </Button>
+        </div>
+      )}
+      <div className="scroll min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-[720px] px-10 pt-10">
+          <TranscriptEditor
+            ref={editorRef}
+            initial={initial}
+            player={player}
+            speakerNames={meta.speakerNames}
+            onSpeakerNames={onSpeakerNames}
+            onSave={onSave}
+            clickToSeek={settings?.clickToSeek ?? true}
+          />
+        </div>
+      </div>
+      {data.audioExists && <PlayerBar player={player} skip={settings?.skipSeconds ?? 3} fallbackDuration={meta.duration ?? 0} />}
+      <ExportDialog open={exporting} onClose={() => setExporting(false)} build={buildExport} />
+      {menu && (
+        <Popover anchor={new DOMRect(menu.right - 200, menu.top, 200, menu.height)} onClose={() => setMenu(null)} width={200}>
+          <DeleteButton meta={meta} />
+        </Popover>
+      )}
+    </div>
+  );
+}

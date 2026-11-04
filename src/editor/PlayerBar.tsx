@@ -1,0 +1,66 @@
+import { Pause, Play, RotateCcw, RotateCw } from "lucide-react";
+import { clock } from "../lib/format";
+import { useI18n } from "../lib/i18n";
+import type { Player } from "./usePlayer";
+
+const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2];
+
+export function PlayerBar({ player, skip, fallbackDuration }: { player: Player; skip: number; fallbackDuration: number }) {
+  const { t, lang } = useI18n();
+  const duration = player.duration || fallbackDuration;
+  const pct = duration ? (player.time / duration) * 100 : 0;
+  const nextRate = () => player.setRate(RATES[(RATES.indexOf(player.rate) + 1) % RATES.length]);
+
+  return (
+    <div className="flex-none border-t border-line bg-panel/90 px-6 py-3 backdrop-blur">
+      <div className="mx-auto flex max-w-[860px] items-center gap-4">
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => player.skip(-skip)}
+            title={t("player.back", { n: skip })}
+            className="relative flex h-9 w-9 items-center justify-center rounded-full text-ink-soft hover:bg-sunk hover:text-ink"
+          >
+            <RotateCcw size={19} strokeWidth={1.8} />
+            <span className="absolute text-[8.5px] font-semibold">{skip}</span>
+          </button>
+          <button
+            onClick={player.toggle}
+            title={player.playing ? t("player.pause") : t("player.play")}
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-accent text-white shadow-sm transition-transform hover:bg-accent-strong active:scale-95"
+          >
+            {player.playing ? <Pause size={19} fill="currentColor" /> : <Play size={19} fill="currentColor" className="ml-0.5" />}
+          </button>
+          <button
+            onClick={() => player.skip(skip)}
+            title={t("player.forward", { n: skip })}
+            className="relative flex h-9 w-9 items-center justify-center rounded-full text-ink-soft hover:bg-sunk hover:text-ink"
+          >
+            <RotateCw size={19} strokeWidth={1.8} />
+            <span className="absolute text-[8.5px] font-semibold">{skip}</span>
+          </button>
+        </div>
+
+        <span className="w-14 text-right text-xs tabular-nums text-ink-soft">{clock(player.time)}</span>
+        <input
+          type="range"
+          className="scrubber flex-1"
+          min={0}
+          max={duration || 1}
+          step={0.1}
+          value={player.time}
+          style={{ ["--pct" as string]: `${pct}%` }}
+          onChange={(e) => player.seek(Number(e.target.value))}
+        />
+        <span className="w-14 text-xs tabular-nums text-muted">{clock(duration)}</span>
+
+        <button
+          onClick={nextRate}
+          title={t("player.speed")}
+          className="h-7 min-w-12 rounded-md border border-line px-2 text-xs font-medium tabular-nums text-ink-soft hover:bg-sunk"
+        >
+          {player.rate.toLocaleString(lang)}×
+        </button>
+      </div>
+    </div>
+  );
+}

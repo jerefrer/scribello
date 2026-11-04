@@ -1,51 +1,72 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
-import "./App.css";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { useEffect, useState } from "react";
+import { FileAudio } from "lucide-react";
+import { AUDIO_EXTENSIONS } from "./lib/api";
+import { I18nProvider, systemLanguage, useI18n, type UiLanguage } from "./lib/i18n";
+import { useApp } from "./state";
+import { Sidebar } from "./components/Sidebar";
+import { Home } from "./components/Home";
+import { NewTranscriptionDialog } from "./components/NewTranscriptionDialog";
+import { TranscriptView } from "./components/TranscriptView";
+import { GlossaryPage } from "./components/GlossaryPage";
+import { SettingsPage } from "./components/SettingsPage";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
-
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
-  }
-
+export default function App() {
+  const { info } = useApp();
+  const lang = (info?.settings.uiLanguage as UiLanguage | null) ?? systemLanguage();
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
+    <I18nProvider lang={lang}>
+      <Shell />
+    </I18nProvider>
   );
 }
 
-export default App;
+function isAudio(path: string) {
+  const ext = path.split(".").pop()?.toLowerCase() ?? "";
+  return AUDIO_EXTENSIONS.includes(ext);
+}
+
+function Shell() {
+  const { info, view, setPendingFiles } = useApp();
+  const { t } = useI18n();
+  const [dragging, setDragging] = useState(false);
+  const ready = !!info?.installed.accurate || !!info?.installed.fast;
+
+  // Files can be dropped anywhere in the window.
+  useEffect(() => {
+    const un = getCurrentWebview().onDragDropEvent((e) => {
+      const p = e.payload;
+      if (p.type === "enter" || p.type === "over") setDragging(true);
+      else if (p.type === "leave") setDragging(false);
+      else if (p.type === "drop") {
+        setDragging(false);
+        const files = p.paths.filter(isAudio);
+        if (files.length && ready) setPendingFiles(files);
+      }
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, [ready, setPendingFiles]);
+
+  return (
+    <div className="flex h-full">
+      <Sidebar />
+      <main className="relative flex min-w-0 flex-1 flex-col bg-paper">
+        {view.kind === "home" && <Home />}
+        {view.kind === "transcript" && <TranscriptView key={view.id} id={view.id} />}
+        {view.kind === "glossary" && <GlossaryPage />}
+        {view.kind === "settings" && <SettingsPage />}
+      </main>
+      <NewTranscriptionDialog />
+      {dragging && ready && (
+        <div className="pointer-events-none fixed inset-3 z-40 flex items-center justify-center rounded-[22px] border-2 border-dashed border-accent bg-[rgb(251_248_243/0.88)]">
+          <div className="fade-in flex flex-col items-center gap-3 text-accent">
+            <FileAudio size={44} strokeWidth={1.5} />
+            <span className="text-lg font-medium">{t("home.dropHere")}</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

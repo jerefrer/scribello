@@ -1,0 +1,206 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/literata";
+@import "@fontsource-variable/literata/wght-italic.css";
+
+/* Warm paper palette. One accent (terracotta), muted speaker colours. */
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Literata Variable", ui-serif, Georgia, serif;
+
+  --color-paper: #fbf8f3;
+  --color-sidebar: #f4efe7;
+  --color-panel: #ffffff;
+  --color-sunk: #f1ebe1;
+  --color-line: #e6ded2;
+  --color-line-strong: #d6cbbb;
+  --color-ink: #2a2420;
+  --color-ink-soft: #5c524a;
+  --color-muted: #8a7f74;
+  --color-accent: #b9562a;
+  --color-accent-strong: #9c4520;
+  --color-accent-soft: #f6e3d6;
+  --color-highlight: #fbe7b0;
+  --color-danger: #b4382f;
+  --color-danger-soft: #f8e1dd;
+  --color-ok: #4f7a52;
+
+  --color-sp1: #b9562a;
+  --color-sp2: #4f7a6a;
+  --color-sp3: #5b6c9a;
+  --color-sp4: #8a5a86;
+  --color-sp5: #a07a2c;
+  --color-sp6: #6d6d6d;
+
+  --radius-card: 14px;
+  --shadow-card: 0 1px 2px rgb(60 40 20 / 0.05), 0 4px 16px rgb(60 40 20 / 0.06);
+  --shadow-pop: 0 2px 6px rgb(60 40 20 / 0.08), 0 12px 32px rgb(60 40 20 / 0.14);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+input,
+textarea,
+[contenteditable="true"] {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+button {
+  cursor: default;
+}
+
+/* Window drag region for the overlay title bar on macOS. */
+.drag {
+  -webkit-app-region: drag;
+}
+
+::selection {
+  background: #f0cdb6;
+}
+
+/* ---------- Transcript editor ---------- */
+
+.transcript {
+  font-family: var(--font-serif);
+  font-size: 17px;
+  line-height: 1.75;
+  color: var(--color-ink);
+  outline: none;
+  padding-bottom: 40vh;
+}
+
+.transcript p {
+  margin: 0 0 1.4em;
+  position: relative;
+}
+
+.transcript .speaker-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 2px;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  line-height: 1.6;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.transcript .speaker-name {
+  font-weight: 600;
+  border-radius: 6px;
+  padding: 1px 6px;
+  margin-left: -6px;
+}
+
+.transcript .speaker-name:hover {
+  background: var(--color-sunk);
+}
+
+.transcript .speaker-time {
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+  border-radius: 6px;
+  padding: 1px 4px;
+}
+
+.transcript .speaker-time:hover {
+  background: var(--color-sunk);
+  color: var(--color-ink-soft);
+}
+
+.transcript .w-now {
+  background: var(--color-highlight);
+  border-radius: 3px;
+  box-shadow: 0 0 0 2px var(--color-highlight);
+}
+
+.transcript .w-fixed {
+  text-decoration: underline dotted var(--color-accent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+
+.transcript.no-fix-marks .w-fixed {
+  text-decoration: none;
+}
+
+/* Thin, unobtrusive scrollbars. */
+.scroll::-webkit-scrollbar {
+  width: 10px;
+}
+.scroll::-webkit-scrollbar-thumb {
+  background: var(--color-line-strong);
+  border-radius: 10px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+input[type="range"].scrubber {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 4px;
+  border-radius: 4px;
+  background: linear-gradient(
+    to right,
+    var(--color-accent) var(--pct, 0%),
+    var(--color-line) var(--pct, 0%)
+  );
+  outline: none;
+}
+
+input[type="range"].scrubber::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--color-accent);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.15);
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.fade-in {
+  animation: fade-in 0.35s ease-out both;
+}
+
+@keyframes pulse-soft {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.pulse-soft {
+  animation: pulse-soft 1.6s ease-in-out infinite;
+}

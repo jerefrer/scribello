@@ -1,0 +1,122 @@
+// Typed wrappers around the Rust commands and events (src-tauri/src/lib.rs).
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export type Quality = "accurate" | "fast";
+export type Status = "queued" | "running" | "done" | "failed" | "cancelled";
+
+export interface Word {
+  text: string;
+  start: number;
+  end: number;
+  prob: number;
+  heard?: string;
+}
+
+export interface Paragraph {
+  speaker: number;
+  start: number;
+  words: Word[];
+}
+
+export interface Transcript {
+  language: string;
+  duration: number;
+  speakers: number;
+  paragraphs: Paragraph[];
+}
+
+export interface JobOptions {
+  language: string | null;
+  speakers: number | null;
+  quality: Quality;
+  useGlossary: boolean;
+}
+
+export interface Meta {
+  id: string;
+  title: string;
+  audioPath: string;
+  createdAt: number;
+  status: Status;
+  error?: string | null;
+  options: JobOptions;
+  duration?: number | null;
+  language?: string | null;
+  speakerNames: string[];
+}
+
+export interface Settings {
+  quality: Quality;
+  language: string | null;
+  skipSeconds: number;
+  shortcutPlayPause: string;
+  shortcutBack: string;
+  shortcutForward: string;
+  clickToSeek: boolean;
+  uiLanguage: string | null;
+}
+
+export interface AppInfo {
+  installed: { accurate: boolean; fast: boolean; speakers: boolean };
+  settings: Settings;
+}
+
+export interface Glossary {
+  terms: string[];
+  usage: Record<string, number>;
+}
+
+export interface TranscriptData {
+  meta: Meta;
+  result: Transcript | null;
+  doc: unknown | null;
+  audioExists: boolean;
+}
+
+export type Stage = "loadingModel" | "readingAudio" | "transcribing" | "findingSpeakers";
+
+export type JobEvent =
+  | { kind: "stage"; stage: Stage }
+  | { kind: "progress"; fraction: number }
+  | { kind: "duration"; seconds: number }
+  | { kind: "language"; language: string }
+  | { kind: "words"; words: Word[] };
+
+export const api = {
+  appInfo: () => invoke<AppInfo>("app_info"),
+  listTranscripts: () => invoke<Meta[]>("list_transcripts"),
+  getTranscript: (id: string) => invoke<TranscriptData>("get_transcript", { id }),
+  startTranscription: (path: string, options: JobOptions) =>
+    invoke<Meta>("start_transcription", { path, options }),
+  cancelTranscription: (id: string) => invoke<void>("cancel_transcription", { id }),
+  retryTranscription: (id: string) => invoke<Meta>("retry_transcription", { id }),
+  deleteTranscript: (id: string) => invoke<void>("delete_transcript", { id }),
+  updateMeta: (
+    id: string,
+    patch: { title?: string; speakerNames?: string[]; audioPath?: string },
+  ) => invoke<Meta>("update_meta", { id, ...patch }),
+  saveDoc: (id: string, doc: unknown) => invoke<void>("save_doc", { id, doc }),
+  getGlossary: () => invoke<Glossary>("get_glossary"),
+  setGlossary: (terms: string[]) => invoke<Glossary>("set_glossary", { terms }),
+  defaultGlossary: () => invoke<string[]>("default_glossary"),
+  setSettings: (settings: Settings) => invoke<void>("set_settings", { settings }),
+  downloadModels: (quality: Quality) => invoke<void>("download_models", { quality }),
+  cancelDownload: () => invoke<void>("cancel_download"),
+  writeFile: (path: string, bytes: Uint8Array) =>
+    invoke<void>("write_file", { path, bytes: Array.from(bytes) }),
+};
+
+export const events = {
+  onJob: (cb: (id: string, e: JobEvent) => void): Promise<UnlistenFn> =>
+    listen<{ id: string; event: JobEvent }>("job", (e) => cb(e.payload.id, e.payload.event)),
+  onJobStatus: (cb: (m: Meta) => void): Promise<UnlistenFn> =>
+    listen<Meta>("job-status", (e) => cb(e.payload)),
+  onDownload: (cb: (p: { received: number; total: number }) => void): Promise<UnlistenFn> =>
+    listen<{ received: number; total: number }>("download", (e) => cb(e.payload)),
+};
+
+export const AUDIO_EXTENSIONS = [
+  "mp3", "m4a", "wav", "aac", "flac", "ogg", "oga", "opus", "mp4", "mov", "aiff", "aif", "caf", "webm",
+];
