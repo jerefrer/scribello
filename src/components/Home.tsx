@@ -1,7 +1,10 @@
-import { useState } from "react";
-import { Check, Download as DownloadIcon, FileAudio, Lock } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, CheckCircle2, Download as DownloadIcon, FileAudio, Lock } from "lucide-react";
 import type { Quality } from "../lib/api";
-import { useI18n } from "../lib/i18n";
+import { humanDuration } from "../lib/format";
+import { useI18n, type Key } from "../lib/i18n";
+import { acceleratorLabel } from "../lib/shortcuts";
+import icon from "../assets/icon.png";
 import { useApp } from "../state";
 import { pickAudioFiles } from "./Sidebar";
 import { Button, ProgressBar } from "./ui";
@@ -19,23 +22,32 @@ export function gb(bytes: number, lang: string, unit: string) {
 
 export function Home() {
   const { info } = useApp();
+  const ready = !!info && (info.installed.accurate || info.installed.fast);
+  // Greets the user once, right after the first model download.
+  const wasSetup = useRef(false);
+  if (info && !ready) wasSetup.current = true;
   if (!info) return null;
-  const ready = info.installed.accurate || info.installed.fast;
   return (
     <div className="flex h-full flex-col">
       <div className="drag h-[52px] flex-none" data-tauri-drag-region />
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto px-10 pb-16">
-        {ready ? <DropZone /> : <Setup />}
+        {ready ? <DropZone justInstalled={wasSetup.current} /> : <Setup />}
       </div>
     </div>
   );
 }
 
-function DropZone() {
+function DropZone({ justInstalled }: { justInstalled: boolean }) {
   const { t } = useI18n();
   const { setPendingFiles } = useApp();
   return (
     <div className="fade-in w-full max-w-[560px]">
+      {justInstalled && (
+        <p className="mb-5 flex items-center justify-center gap-2 text-[14px] font-medium text-ok">
+          <CheckCircle2 size={17} />
+          {t("home.ready")}
+        </p>
+      )}
       <button
         onClick={async () => {
           const files = await pickAudioFiles();
@@ -61,15 +73,17 @@ function DropZone() {
   );
 }
 
+const TIPS: Key[] = ["tip.drop", "tip.glossary", "tip.click", "tip.shortcuts", "tip.private"];
+const TIP_MS = 7000;
+
 function Setup() {
   const { t, lang } = useI18n();
   const { download, startDownload } = useApp();
   const [quality, setQuality] = useState<Quality>("accurate");
-  const active = download?.active;
+  const active = !!download?.active;
 
   const option = (q: Quality, title: string, hint: string) => (
     <button
-      disabled={active}
       onClick={() => setQuality(q)}
       className={`flex flex-1 flex-col items-start rounded-xl border p-4 text-left transition-colors ${
         quality === q ? "border-accent bg-accent-soft/50" : "border-line bg-panel hover:border-line-strong"
@@ -91,31 +105,19 @@ function Setup() {
   );
 
   return (
-    <div className="fade-in w-full max-w-[520px] rounded-[22px] bg-panel p-9 shadow-[var(--shadow-card)]">
-      <h1 className="font-serif text-[28px] font-medium tracking-tight">{t("setup.title")}</h1>
-      <p className="mt-3 text-[14.5px] leading-relaxed text-ink-soft">{t("setup.body")}</p>
-      <div className="mt-7 flex gap-3">
-        {option("accurate", t("setup.accurate"), t("setup.accurateHint"))}
-        {option("fast", t("setup.fast"), t("setup.fastHint"))}
-      </div>
-      <div className="mt-7">
-        {active ? (
-          <div>
-            <ProgressBar value={download.total ? download.received / download.total : 0} className="h-2" />
-            <div className="mt-3 flex items-center justify-between text-[13px] text-ink-soft">
-              <span>
-                {t("setup.downloading", {
-                  done: gb(download.received, lang, t("unit.gb")),
-                  total: gb(download.total || MODEL_SIZE[download.quality], lang, t("unit.gb")),
-                })}
-              </span>
-              <Button size="sm" variant="ghost" onClick={() => api.cancelDownload()}>
-                {t("setup.cancel")}
-              </Button>
-            </div>
+    <div className="fade-in w-full max-w-[540px] rounded-[22px] bg-panel p-9 shadow-[var(--shadow-card)]">
+      <img src={icon} alt="" className="-ml-1 mb-5 h-16 w-16 drop-shadow-[0_6px_14px_rgba(156,69,32,0.25)]" />
+      {active ? (
+        <Downloading />
+      ) : (
+        <>
+          <h1 className="font-serif text-[28px] font-medium tracking-tight">{t("setup.title")}</h1>
+          <p className="mt-3 text-[14.5px] leading-relaxed text-ink-soft">{t("setup.body")}</p>
+          <div className="mt-7 flex gap-3">
+            {option("accurate", t("setup.accurate"), t("setup.accurateHint"))}
+            {option("fast", t("setup.fast"), t("setup.fastHint"))}
           </div>
-        ) : (
-          <>
+          <div className="mt-7">
             {download?.error && (
               <p className="mb-3 rounded-lg bg-danger-soft px-3 py-2 text-[13px] text-danger">
                 {t("setup.failed", { error: download.error })} {t("setup.resume")}
@@ -125,9 +127,71 @@ function Setup() {
               <DownloadIcon size={17} />
               {download?.error ? t("setup.retry") : t("setup.download", { size: gb(MODEL_SIZE[quality], lang, t("unit.gb")) })}
             </Button>
-          </>
-        )}
+            <p className="mt-3 flex items-center justify-center gap-1.5 text-xs text-muted">
+              <Lock size={12} />
+              {t("setup.once")}
+            </p>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Progress with time left, and a few tips to read while the model arrives. */
+function Downloading() {
+  const { t, lang } = useI18n();
+  const { download, info } = useApp();
+  const [tip, setTip] = useState(0);
+  const start = useRef<{ at: number; received: number } | null>(null);
+
+  useEffect(() => {
+    const i = window.setInterval(() => setTip((n) => (n + 1) % TIPS.length), TIP_MS);
+    return () => window.clearInterval(i);
+  }, []);
+
+  if (!download) return null;
+  const total = download.total || MODEL_SIZE[download.quality];
+  if (!start.current && download.received > 0) start.current = { at: Date.now(), received: download.received };
+  let left: string | null = null;
+  if (start.current) {
+    const elapsed = (Date.now() - start.current.at) / 1000;
+    const rate = (download.received - start.current.received) / elapsed;
+    if (elapsed > 3 && rate > 0) left = t("setup.left", { time: humanDuration(Math.max(60, (total - download.received) / rate)) });
+  }
+  const keys = acceleratorLabel(info?.settings.shortcutPlayPause ?? "Control+Alt+Space");
+
+  return (
+    <div>
+      <h1 className="font-serif text-[28px] font-medium tracking-tight">{t("setup.preparing")}</h1>
+      <ProgressBar value={download.received / total} className="mt-6 h-2" />
+      <div className="mt-3 flex items-center justify-between text-[13px] text-ink-soft">
+        <span className="tabular-nums">
+          {t("setup.progress", { done: gb(download.received, lang, t("unit.gb")), total: gb(total, lang, t("unit.gb")) })}
+          {left && <span className="text-muted"> · {left}</span>}
+        </span>
+        <Button size="sm" variant="ghost" onClick={() => api.cancelDownload()}>
+          {t("setup.cancel")}
+        </Button>
       </div>
+
+      <div className="mt-8 rounded-xl bg-paper px-5 py-4">
+        <div className="text-[11.5px] font-semibold uppercase tracking-wide text-muted">{t("setup.meanwhile")}</div>
+        <p key={tip} className="fade-in mt-1.5 min-h-[44px] text-[14px] leading-relaxed text-ink">
+          {t(TIPS[tip], { keys })}
+        </p>
+        <div className="mt-3 flex gap-1.5">
+          {TIPS.map((k, i) => (
+            <button
+              key={k}
+              aria-label={String(i + 1)}
+              onClick={() => setTip(i)}
+              className={`h-1.5 rounded-full transition-all ${i === tip ? "w-5 bg-accent" : "w-1.5 bg-line-strong"}`}
+            />
+          ))}
+        </div>
+      </div>
+      <p className="mt-4 text-center text-xs text-muted">{t("setup.closeOk")}</p>
     </div>
   );
 }
