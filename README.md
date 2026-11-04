@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jerefrer/scribello/releases/latest"><strong>Download Scribello →</strong></a>
+  <a href="#install"><strong>Download Scribello →</strong></a>
   &nbsp;·&nbsp;
   <a href="https://jerefrer.github.io/scribello/">Website</a>
 </p>

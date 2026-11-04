@@ -243,7 +243,7 @@
       <h1>Scribello</h1>
       <p class="tagline">Your recordings, written out — privately, on your own computer.</p>
       <div class="actions">
-        <a class="cta" id="cta" href="https://github.com/jerefrer/scribello/releases/latest">
+        <a class="cta" id="cta" href="#download">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 21h16"/></svg>
           <span id="cta-label">Download Scribello</span>
         </a>
@@ -425,8 +425,8 @@
 
   <script>
     // Every button points straight at the installer of the latest release
-    // (stable file names, see the build workflow). Until a release exists they
-    // fall back to the releases page.
+    // (stable file names, see the build workflow). The release API only adds
+    // the version and size; the links never depend on it.
     (function () {
       var base = "https://github.com/jerefrer/scribello/releases/latest/download/";
       var files = { mac: "Scribello-macOS.dmg", windows: "Scribello-Windows-setup.exe", linux: "Scribello-Linux.AppImage" };
@@ -443,11 +443,7 @@
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (release) {
           var releases = "https://github.com/jerefrer/scribello/releases";
-          if (!release) {
-            cta.href = releases;
-            document.querySelectorAll(".platform").forEach(function (el) { el.href = releases; });
-            return;
-          }
+          if (!release) return;
           var asset = os && (release.assets || []).find(function (a) { return a.name === files[os]; });
           document.getElementById("cta-meta").textContent =
             "Free · " + release.tag_name + (asset ? " · " + Math.round(asset.size / 1048576) + " MB" : "");
