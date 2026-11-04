@@ -1,5 +1,6 @@
 pub mod engine;
 mod jobs;
+mod search;
 mod store;
 
 use std::collections::HashMap;
@@ -118,6 +119,24 @@ fn update_meta(
     Ok(meta)
 }
 
+/// Transcripts whose text contains `query`, newest first, with the first match in context.
+/// Async so a large library is scanned off the main thread.
+#[tauri::command]
+async fn search_transcripts(state: State<'_, AppState>, query: String) -> CmdResult<Vec<search::Hit>> {
+    let mut hits = Vec::new();
+    for meta in state.store.list().map_err(err)? {
+        let text = match state.store.doc(&meta.id) {
+            Ok(Some(doc)) => search::doc_text(&doc),
+            _ => match state.store.result(&meta.id) {
+                Ok(Some(t)) => search::transcript_text(&t),
+                _ => continue,
+            },
+        };
+        hits.extend(search::find(&meta.id, &text, &query));
+    }
+    Ok(hits)
+}
+
 #[tauri::command]
 fn save_doc(state: State<AppState>, id: String, doc: serde_json::Value) -> CmdResult<()> {
     state.store.save_doc(&id, &doc).map_err(err)
@@ -226,6 +245,7 @@ pub fn run() {
             delete_transcript,
             update_meta,
             save_doc,
+            search_transcripts,
             get_glossary,
             set_glossary,
             default_glossary,

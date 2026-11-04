@@ -116,6 +116,15 @@ mockIPC((cmd, args) => {
     }
     case "initial_files":
       return [];
+    case "search_transcripts": {
+      const q = String(a.query).toLowerCase();
+      const text = sample().paragraphs.map((p) => p.words.map((w) => w.text).join(" ")).join(" ");
+      const i = text.toLowerCase().indexOf(q);
+      if (i < 0) return [];
+      return transcripts
+        .filter((m) => m.status === "done")
+        .map((m) => ({ id: m.id, before: "…" + text.slice(Math.max(0, i - 40), i), matched: text.slice(i, i + q.length), after: text.slice(i + q.length, i + q.length + 40) + "…" }));
+    }
     case "plugin:event|listen":
       return Math.floor(Math.random() * 1e6);
     default:

@@ -5,7 +5,8 @@ import { api, events, type AppInfo, type JobOptions, type Meta, type Quality, ty
 
 export type View =
   | { kind: "home" }
-  | { kind: "transcript"; id: string }
+  /** `find` opens the transcript with the find bar showing these words. */
+  | { kind: "transcript"; id: string; find?: string }
   | { kind: "glossary" }
   | { kind: "settings" };
 

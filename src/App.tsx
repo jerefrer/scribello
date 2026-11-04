@@ -65,7 +65,7 @@ function Shell() {
       <Sidebar />
       <main className="relative flex min-w-0 flex-1 flex-col bg-paper">
         {view.kind === "home" && <Home />}
-        {view.kind === "transcript" && <TranscriptView key={view.id} id={view.id} />}
+        {view.kind === "transcript" && <TranscriptView key={`${view.id}:${view.find ?? ""}`} id={view.id} find={view.find} />}
         {view.kind === "glossary" && <GlossaryPage />}
         {view.kind === "settings" && <SettingsPage />}
       </main>

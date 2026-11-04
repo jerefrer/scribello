@@ -76,6 +76,14 @@ export interface TranscriptData {
   audioExists: boolean;
 }
 
+/** A transcript whose text contains the searched words, with the first match in context. */
+export interface SearchHit {
+  id: string;
+  before: string;
+  matched: string;
+  after: string;
+}
+
 export type Stage = "loadingModel" | "readingAudio" | "transcribing" | "findingSpeakers";
 
 export type JobEvent =
@@ -99,6 +107,7 @@ export const api = {
     patch: { title?: string; speakerNames?: string[]; audioPath?: string },
   ) => invoke<Meta>("update_meta", { id, ...patch }),
   saveDoc: (id: string, doc: unknown) => invoke<void>("save_doc", { id, doc }),
+  searchTranscripts: (query: string) => invoke<SearchHit[]>("search_transcripts", { query }),
   getGlossary: () => invoke<Glossary>("get_glossary"),
   setGlossary: (terms: string[]) => invoke<Glossary>("set_glossary", { terms }),
   defaultGlossary: () => invoke<string[]>("default_glossary"),
