@@ -24,9 +24,9 @@ const fr = {
   "home.private": "Tout reste sur votre ordinateur : rien n'est envoyé sur Internet.",
   "home.dropHere": "Déposez pour transcrire",
 
-  "setup.title": "Bienvenue dans Verba",
+  "setup.title": "Bienvenue dans Scribello",
   "setup.body":
-    "Verba transcrit vos enregistrements directement sur votre ordinateur. Pour cela, il a besoin de télécharger une seule fois son modèle de reconnaissance vocale.",
+    "Scribello transcrit vos enregistrements directement sur votre ordinateur. Pour cela, il a besoin de télécharger une seule fois son modèle de reconnaissance vocale.",
   "setup.accurate": "Précis",
   "setup.accurateHint": "Recommandé. Meilleure orthographe des termes du glossaire.",
   "setup.fast": "Rapide",
@@ -65,7 +65,7 @@ const fr = {
   "progress.language": "Langue détectée : {language}",
 
   "failed.title": "La transcription n'a pas abouti",
-  "failed.interrupted": "Verba a été fermé pendant la transcription.",
+  "failed.interrupted": "Scribello a été fermé pendant la transcription.",
   "failed.details": "Détails",
   "failed.retry": "Relancer",
   "cancelled.title": "Transcription annulée",
@@ -119,7 +119,7 @@ const fr = {
 
   "glossary.title": "Glossaire",
   "glossary.intro":
-    "Les termes écrits ici aident Verba à les reconnaître, puis à les orthographier exactement comme vous les écrivez (diacritiques compris).",
+    "Les termes écrits ici aident Scribello à les reconnaître, puis à les orthographier exactement comme vous les écrivez (diacritiques compris).",
   "glossary.placeholder": "Ajouter un terme, par ex. Dvořák",
   "glossary.add": "Ajouter",
   "glossary.search": "Rechercher",
@@ -130,7 +130,7 @@ const fr = {
   "glossary.importHint": "Un fichier texte, un terme par ligne.",
   "glossary.emptyTitle": "Votre glossaire est vide",
   "glossary.emptyBody":
-    "Ajoutez les noms propres, termes techniques ou mots étrangers qui reviennent dans vos enregistrements : Verba les reconnaîtra mieux et les écrira correctement.",
+    "Ajoutez les noms propres, termes techniques ou mots étrangers qui reviennent dans vos enregistrements : Scribello les reconnaîtra mieux et les écrira correctement.",
   "glossary.example": "Essayer avec un exemple : vocabulaire bouddhique ({n} termes)",
   "glossary.used": "vu {n} fois",
   "glossary.remove": "Retirer ce terme",
@@ -145,7 +145,7 @@ const fr = {
   "settings.skip": "Saut avant / arrière",
   "settings.clickToSeek": "Cliquer sur un mot lance la lecture à cet endroit",
   "settings.shortcuts": "Raccourcis globaux",
-  "settings.shortcutsHint": "Tant qu'une transcription est ouverte dans Verba, ils fonctionnent même quand vous écrivez dans une autre application, comme Word.",
+  "settings.shortcutsHint": "Tant qu'une transcription est ouverte dans Scribello, ils fonctionnent même quand vous écrivez dans une autre application, comme Word.",
   "settings.playPause": "Lecture / pause",
   "settings.back": "Reculer",
   "settings.forward": "Avancer",
@@ -199,9 +199,9 @@ const en: Record<Key, string> = {
   "home.private": "Everything stays on your computer: nothing is sent over the Internet.",
   "home.dropHere": "Drop to transcribe",
 
-  "setup.title": "Welcome to Verba",
+  "setup.title": "Welcome to Scribello",
   "setup.body":
-    "Verba transcribes your recordings right on your computer. To do so it needs to download its speech recognition model, once.",
+    "Scribello transcribes your recordings right on your computer. To do so it needs to download its speech recognition model, once.",
   "setup.accurate": "Accurate",
   "setup.accurateHint": "Recommended. Best spelling of glossary terms.",
   "setup.fast": "Fast",
@@ -240,7 +240,7 @@ const en: Record<Key, string> = {
   "progress.language": "Detected language: {language}",
 
   "failed.title": "The transcription did not finish",
-  "failed.interrupted": "Verba was closed during the transcription.",
+  "failed.interrupted": "Scribello was closed during the transcription.",
   "failed.details": "Details",
   "failed.retry": "Start again",
   "cancelled.title": "Transcription cancelled",
@@ -294,7 +294,7 @@ const en: Record<Key, string> = {
 
   "glossary.title": "Glossary",
   "glossary.intro":
-    "Terms written here help Verba recognise them, then spell them exactly as you write them (diacritics included).",
+    "Terms written here help Scribello recognise them, then spell them exactly as you write them (diacritics included).",
   "glossary.placeholder": "Add a term, e.g. Dvořák",
   "glossary.add": "Add",
   "glossary.search": "Search",
@@ -305,7 +305,7 @@ const en: Record<Key, string> = {
   "glossary.importHint": "A text file, one term per line.",
   "glossary.emptyTitle": "Your glossary is empty",
   "glossary.emptyBody":
-    "Add the names, technical terms or foreign words that come up in your recordings: Verba will recognise them better and spell them correctly.",
+    "Add the names, technical terms or foreign words that come up in your recordings: Scribello will recognise them better and spell them correctly.",
   "glossary.example": "Try an example: Buddhist vocabulary ({n} terms)",
   "glossary.used": "seen {n} times",
   "glossary.remove": "Remove this term",
@@ -320,7 +320,7 @@ const en: Record<Key, string> = {
   "settings.skip": "Skip back / forward",
   "settings.clickToSeek": "Clicking a word plays from there",
   "settings.shortcuts": "Global shortcuts",
-  "settings.shortcutsHint": "While a transcript is open in Verba, they work even when you type in another app, such as Word.",
+  "settings.shortcutsHint": "While a transcript is open in Scribello, they work even when you type in another app, such as Word.",
   "settings.playPause": "Play / pause",
   "settings.back": "Back",
   "settings.forward": "Forward",

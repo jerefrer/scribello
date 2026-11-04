@@ -79,3 +79,12 @@
 **Revisit if:** Other communities want ready-made lists; then offer a picker of examples.
 
 ---
+
+## 2026-11-04 — Name: Scribello
+**User decision:** The app is named Scribello (scribe + the Italian diminutive -ello).
+**Alternatives:** Verba (working name), Detto (taken by a commercial dictation app, detto.io), Parolio (parolio.app taken by a voice app, parolio.com taken), names containing "Whisper" (OpenAI has a pending WHISPER trademark for speech recognition software).
+**Why:** Unique in web searches, so findable by name alone; says "writing" in every language; scribello.app/.io/.dev and the GitHub name were free.
+**Trade-offs:** scribello.com is parked for sale; official trademark registries (EUIPO, INPI, WIPO) not yet checked. The bundle identifier changes to me.frerejeremy.scribello, so the app data folder moves; existing data is migrated from me.frerejeremy.verba on first launch (a plain directory rename, which keeps the models symlink).
+**Revisit if:** A registry search finds a conflicting mark.
+
+---

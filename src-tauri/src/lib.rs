@@ -229,6 +229,9 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             let data = app.path().app_data_dir()?;
+            if let Err(e) = store::migrate_legacy_data(&data) {
+                eprintln!("could not migrate data from the former app folder: {e}");
+            }
             let resources = app.path().resource_dir()?.join("resources");
             let store = Arc::new(Store::new(data));
             let example_glossary = std::fs::read_to_string(resources.join("glossaries/buddhism.txt")).unwrap_or_default();

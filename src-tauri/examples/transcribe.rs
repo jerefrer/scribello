@@ -1,14 +1,14 @@
 //! End-to-end check without the UI:
 //! cargo run --release --example transcribe -- <audio> [fast] [speakers]
-//! Models are read from $VERBA_MODELS (default: the app's data folder).
+//! Models are read from $SCRIBELLO_MODELS (default: the app's data folder).
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
 
-use verba_lib::engine::models::{self, Quality, MODELS};
-use verba_lib::engine::pipeline::{Engine, Event, Options, Paths};
+use scribello_lib::engine::models::{self, Quality, MODELS};
+use scribello_lib::engine::pipeline::{Engine, Event, Options, Paths};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -16,8 +16,8 @@ async fn main() -> anyhow::Result<()> {
     let audio = PathBuf::from(&args[1]);
     let quality = if args.get(2).map(String::as_str) == Some("fast") { Quality::Fast } else { Quality::Accurate };
     let speakers = args.get(3).and_then(|s| s.parse().ok());
-    let models_dir = std::env::var("VERBA_MODELS").map(PathBuf::from).unwrap_or_else(|_| {
-        dirs_home().join("Library/Application Support/me.frerejeremy.verba/models")
+    let models_dir = std::env::var("SCRIBELLO_MODELS").map(PathBuf::from).unwrap_or_else(|_| {
+        dirs_home().join("Library/Application Support/me.frerejeremy.scribello/models")
     });
     for m in MODELS {
         if !models::is_installed(&models_dir, m.id) && (m.id == quality.model() || models::SPEAKER_MODELS.contains(&m.id)) {

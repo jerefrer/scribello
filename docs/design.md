@@ -1,12 +1,12 @@
-# Verba — design
+# Scribello — design
 
-Verba is a free, open-source desktop app that turns a recording of a talk into
+Scribello is a free, open-source desktop app that turns a recording of a talk into
 an editable transcript. It runs entirely on the user's computer (macOS first,
 then Windows and Linux) and is aimed at people who are not technical: friends
 transcribing Buddhist teachings, where Sanskrit and Tibetan terms are frequent
 and where off-the-shelf tools misspell them.
 
-"Verba" is a working name.
+The app was first called "Verba" (a working name); it is now Scribello.
 
 ## Goals
 

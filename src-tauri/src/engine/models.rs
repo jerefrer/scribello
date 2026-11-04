@@ -1,4 +1,4 @@
-//! The models Verba needs, where they live, and how to fetch them.
+//! The models Scribello needs, where they live, and how to fetch them.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -121,7 +121,7 @@ pub async fn download(
         have = 0;
     }
     if have < s.size {
-        let client = reqwest::Client::builder().user_agent("Verba").build()?;
+        let client = reqwest::Client::builder().user_agent("Scribello").build()?;
         let mut req = client.get(s.url);
         if have > 0 {
             req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));

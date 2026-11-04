@@ -178,3 +178,83 @@ fn write_json<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<()> {
     std::fs::rename(&tmp, path)?;
     Ok(())
 }
+
+/// Moves data left by the app's former identifier (me.frerejeremy.verba) to `data`,
+/// so renaming the app keeps transcripts, glossary, settings and models.
+pub fn migrate_legacy_data(data: &Path) -> std::io::Result<bool> {
+    let legacy = data.with_file_name("me.frerejeremy.verba");
+    if !data.exists() && legacy.is_dir() {
+        std::fs::rename(&legacy, data)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+    /// A fresh, empty parent directory unique to one test.
+    fn unique_parent() -> PathBuf {
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!("scribello-store-test-{}-{}", std::process::id(), n));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn should_move_legacy_data_when_new_dir_is_missing() {
+        // Arrange
+        let parent = unique_parent();
+        let legacy = parent.join("me.frerejeremy.verba");
+        let data = parent.join("me.frerejeremy.scribello");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("settings.json"), "{}").unwrap();
+
+        // Act
+        let moved = migrate_legacy_data(&data).unwrap();
+
+        // Assert
+        assert!(moved);
+        assert!(data.join("settings.json").is_file());
+        assert!(!legacy.exists());
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
+    #[test]
+    fn should_leave_legacy_data_when_new_dir_exists() {
+        // Arrange
+        let parent = unique_parent();
+        let legacy = parent.join("me.frerejeremy.verba");
+        let data = parent.join("me.frerejeremy.scribello");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+
+        // Act
+        let moved = migrate_legacy_data(&data).unwrap();
+
+        // Assert
+        assert!(!moved);
+        assert!(legacy.is_dir());
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
+    #[test]
+    fn should_do_nothing_when_no_legacy_data() {
+        // Arrange
+        let parent = unique_parent();
+        let data = parent.join("me.frerejeremy.scribello");
+
+        // Act
+        let moved = migrate_legacy_data(&data).unwrap();
+
+        // Assert
+        assert!(!moved);
+        assert!(!data.exists());
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+}

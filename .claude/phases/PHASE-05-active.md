@@ -14,7 +14,7 @@ Installable macOS app (.dmg), README for testers; CI skeleton for Windows and Li
 - [ ] First Windows build (Vulkan) and SignPath application
 
 ## Acceptance Criteria
-- `npm run tauri build` produces a working Verba.app on Apple Silicon.
+- `npm run tauri build` produces a working Scribello.app on Apple Silicon.
 
 ## Decisions Made This Phase
 - Ad-hoc signing for local testing only; friends need a notarized build.

@@ -58,5 +58,5 @@ jobs:
         with:
           args: ${{ matrix.args }}
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-          releaseName: Verba ${{ github.ref_name }}
+          releaseName: Scribello ${{ github.ref_name }}
           releaseDraft: true
