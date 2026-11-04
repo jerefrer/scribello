@@ -1,0 +1,231 @@
+//! The transcription queue: one job at a time on a background thread.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::{bail, Result};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter};
+
+use crate::engine::glossary::key;
+use crate::engine::models::Quality;
+use crate::engine::pipeline::{Engine, Event, Options, Paths, Transcript};
+use crate::engine::CANCELLED;
+use crate::store::{Meta, Status, Store};
+
+/// What the user chose in the "new transcription" sheet.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobOptions {
+    pub language: Option<String>,
+    pub speakers: Option<u32>,
+    pub quality: Quality,
+    pub use_glossary: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JobEvent {
+    id: String,
+    event: Event,
+}
+
+pub struct Jobs {
+    store: Arc<Store>,
+    app: AppHandle,
+    queue: Sender<String>,
+    current: Arc<Mutex<Option<(String, Arc<AtomicBool>)>>>,
+}
+
+impl Jobs {
+    pub fn start(app: AppHandle, store: Arc<Store>, wordlists: PathBuf, default_glossary: String) -> Self {
+        // Jobs left running or queued by a previous session cannot resume.
+        if let Ok(list) = store.list() {
+            for mut m in list.into_iter().filter(|m| matches!(m.status, Status::Queued | Status::Running)) {
+                m.status = Status::Failed;
+                m.error = Some("interrupted".into());
+                store.save_meta(&m).ok();
+            }
+        }
+        let (tx, rx) = channel::<String>();
+        let current: Arc<Mutex<Option<(String, Arc<AtomicBool>)>>> = Arc::default();
+        {
+            let (store, app, current) = (store.clone(), app.clone(), current.clone());
+            std::thread::Builder::new()
+                .name("transcription".into())
+                .spawn(move || {
+                    let mut engine = Engine::default();
+                    for id in rx {
+                        let cancel = Arc::new(AtomicBool::new(false));
+                        *current.lock().unwrap() = Some((id.clone(), cancel.clone()));
+                        run_one(&mut engine, &app, &store, &wordlists, &default_glossary, &id, cancel);
+                        *current.lock().unwrap() = None;
+                    }
+                })
+                .expect("cannot start the transcription thread");
+        }
+        Self { store, app, queue: tx, current }
+    }
+
+    pub fn submit(&self, audio_path: PathBuf, options: JobOptions) -> Result<Meta> {
+        if !audio_path.is_file() {
+            bail!("file not found");
+        }
+        let title = audio_path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let meta = Meta {
+            id: uuid::Uuid::new_v4().to_string(),
+            title,
+            audio_path,
+            created_at: now_ms(),
+            status: Status::Queued,
+            error: None,
+            options,
+            duration: None,
+            language: None,
+            speaker_names: Vec::new(),
+        };
+        self.store.save_meta(&meta)?;
+        self.queue.send(meta.id.clone())?;
+        self.app.emit("job-status", &meta).ok();
+        Ok(meta)
+    }
+
+    pub fn retry(&self, id: &str) -> Result<Meta> {
+        let mut meta = self.store.meta(id)?;
+        meta.status = Status::Queued;
+        meta.error = None;
+        self.store.save_meta(&meta)?;
+        self.queue.send(meta.id.clone())?;
+        self.app.emit("job-status", &meta).ok();
+        Ok(meta)
+    }
+
+    pub fn cancel(&self, id: &str) -> Result<()> {
+        if let Some((cur, flag)) = self.current.lock().unwrap().as_ref() {
+            if cur == id {
+                flag.store(true, Ordering::Relaxed);
+                return Ok(());
+            }
+        }
+        // Still waiting in the queue: the worker skips anything not Queued.
+        let mut meta = self.store.meta(id)?;
+        if meta.status == Status::Queued {
+            meta.status = Status::Cancelled;
+            self.store.save_meta(&meta)?;
+            self.app.emit("job-status", &meta).ok();
+        }
+        Ok(())
+    }
+}
+
+fn run_one(
+    engine: &mut Engine,
+    app: &AppHandle,
+    store: &Store,
+    wordlists: &std::path::Path,
+    default_glossary: &str,
+    id: &str,
+    cancel: Arc<AtomicBool>,
+) {
+    let Ok(mut meta) = store.meta(id) else { return };
+    if meta.status != Status::Queued {
+        return;
+    }
+    meta.status = Status::Running;
+    store.save_meta(&meta).ok();
+    app.emit("job-status", &meta).ok();
+
+    let mut glossary = store.glossary(default_glossary);
+    let terms = if meta.options.use_glossary { prioritised(&glossary.terms, &glossary.usage) } else { Vec::new() };
+    let options = Options {
+        language: meta.options.language.clone(),
+        speakers: meta.options.speakers,
+        quality: meta.options.quality,
+        glossary: terms,
+    };
+    let paths = Paths { models: store.models_dir(), wordlists: wordlists.to_path_buf() };
+    let emitter = app.clone();
+    let job_id = id.to_string();
+    let result = engine.run(
+        &meta.audio_path,
+        &options,
+        &paths,
+        move |event| {
+            emitter.emit("job", JobEvent { id: job_id.clone(), event }).ok();
+        },
+        cancel,
+    );
+
+    match result {
+        Ok(transcript) => {
+            if let Err(e) = store.save_result(id, &transcript) {
+                meta.status = Status::Failed;
+                meta.error = Some(e.to_string());
+            } else {
+                meta.status = Status::Done;
+                meta.duration = Some(transcript.duration);
+                meta.language = Some(transcript.language.clone());
+                if meta.options.use_glossary {
+                    count_usage(&transcript, &mut glossary);
+                    store.save_glossary(&glossary).ok();
+                }
+            }
+        }
+        Err(e) if e.to_string() == CANCELLED => meta.status = Status::Cancelled,
+        Err(e) => {
+            log::error!("transcription {id} failed: {e:#}");
+            meta.status = Status::Failed;
+            meta.error = Some(format!("{e:#}"));
+        }
+    }
+    store.save_meta(&meta).ok();
+    app.emit("job-status", &meta).ok();
+}
+
+/// Terms seen most often in past transcripts first, then the user's order.
+fn prioritised(terms: &[String], usage: &std::collections::HashMap<String, u32>) -> Vec<String> {
+    let mut ranked: Vec<(usize, &String)> = terms.iter().enumerate().collect();
+    ranked.sort_by_key(|(i, t)| (std::cmp::Reverse(usage.get(*t).copied().unwrap_or(0)), *i));
+    ranked.into_iter().map(|(_, t)| t.clone()).collect()
+}
+
+fn count_usage(transcript: &Transcript, glossary: &mut crate::store::Glossary) {
+    let by_key: std::collections::HashMap<String, &String> = glossary.terms.iter().map(|t| (key(t), t)).collect();
+    let mut counts: std::collections::HashMap<String, u32> = Default::default();
+    for p in &transcript.paragraphs {
+        for w in &p.words {
+            let core: String = w.text.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
+            if let Some(term) = by_key.get(&key(&core)) {
+                *counts.entry((*term).clone()).or_default() += 1;
+            }
+        }
+    }
+    for (t, n) in counts {
+        *glossary.usage.entry(t).or_default() += n;
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_put_frequent_terms_first_and_keep_list_order_otherwise() {
+        // Arrange
+        let terms: Vec<String> = ["a", "b", "c", "d"].iter().map(|s| s.to_string()).collect();
+        let usage = [("c".to_string(), 5), ("d".to_string(), 2)].into_iter().collect();
+
+        // Act
+        let out = prioritised(&terms, &usage);
+
+        // Assert
+        assert_eq!(out, vec!["c", "d", "a", "b"]);
+    }
+}

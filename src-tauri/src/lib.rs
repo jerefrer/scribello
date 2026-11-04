@@ -1,14 +1,230 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+pub mod engine;
+mod jobs;
+mod store;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use engine::models::{self, ModelId, Quality};
+use jobs::{JobOptions, Jobs};
+use store::{Glossary, Meta, Settings, Store};
+
+pub struct AppState {
+    store: Arc<Store>,
+    jobs: Jobs,
+    download_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    default_glossary: String,
+}
+
+/// Commands return errors as plain messages the UI can show.
+type CmdResult<T> = Result<T, String>;
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppInfo {
+    installed: HashMap<&'static str, bool>,
+    settings: Settings,
+}
+
 #[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+fn app_info(state: State<AppState>) -> AppInfo {
+    let dir = state.store.models_dir();
+    let speakers = models::SPEAKER_MODELS.iter().all(|m| models::is_installed(&dir, *m));
+    let installed = HashMap::from([
+        ("accurate", models::is_installed(&dir, ModelId::WhisperLargeV3)),
+        ("fast", models::is_installed(&dir, ModelId::WhisperLargeV3Turbo)),
+        ("speakers", speakers),
+    ]);
+    AppInfo { installed, settings: state.store.settings() }
+}
+
+#[tauri::command]
+fn list_transcripts(state: State<AppState>) -> CmdResult<Vec<Meta>> {
+    state.store.list().map_err(err)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TranscriptData {
+    meta: Meta,
+    result: Option<engine::pipeline::Transcript>,
+    doc: Option<serde_json::Value>,
+    audio_exists: bool,
+}
+
+#[tauri::command]
+fn get_transcript(state: State<AppState>, id: String) -> CmdResult<TranscriptData> {
+    let meta = state.store.meta(&id).map_err(err)?;
+    Ok(TranscriptData {
+        audio_exists: meta.audio_path.exists(),
+        result: state.store.result(&id).map_err(err)?,
+        doc: state.store.doc(&id).map_err(err)?,
+        meta,
+    })
+}
+
+#[tauri::command]
+fn start_transcription(state: State<AppState>, path: PathBuf, options: JobOptions) -> CmdResult<Meta> {
+    state.jobs.submit(path, options).map_err(err)
+}
+
+#[tauri::command]
+fn cancel_transcription(state: State<AppState>, id: String) -> CmdResult<()> {
+    state.jobs.cancel(&id).map_err(err)
+}
+
+#[tauri::command]
+fn retry_transcription(state: State<AppState>, id: String) -> CmdResult<Meta> {
+    state.jobs.retry(&id).map_err(err)
+}
+
+#[tauri::command]
+fn delete_transcript(state: State<AppState>, id: String) -> CmdResult<()> {
+    state.jobs.cancel(&id).ok();
+    state.store.delete(&id).map_err(err)
+}
+
+#[tauri::command]
+fn update_meta(
+    state: State<AppState>,
+    id: String,
+    title: Option<String>,
+    speaker_names: Option<Vec<String>>,
+    audio_path: Option<PathBuf>,
+) -> CmdResult<Meta> {
+    let mut meta = state.store.meta(&id).map_err(err)?;
+    if let Some(t) = title {
+        meta.title = t;
+    }
+    if let Some(n) = speaker_names {
+        meta.speaker_names = n;
+    }
+    if let Some(p) = audio_path {
+        meta.audio_path = p;
+    }
+    state.store.save_meta(&meta).map_err(err)?;
+    Ok(meta)
+}
+
+#[tauri::command]
+fn save_doc(state: State<AppState>, id: String, doc: serde_json::Value) -> CmdResult<()> {
+    state.store.save_doc(&id, &doc).map_err(err)
+}
+
+#[tauri::command]
+fn get_glossary(state: State<AppState>) -> Glossary {
+    state.store.glossary(&state.default_glossary)
+}
+
+#[tauri::command]
+fn set_glossary(state: State<AppState>, terms: Vec<String>) -> CmdResult<Glossary> {
+    let mut g = state.store.glossary(&state.default_glossary);
+    g.terms = terms.into_iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+    state.store.save_glossary(&g).map_err(err)?;
+    Ok(g)
+}
+
+#[tauri::command]
+fn default_glossary(state: State<AppState>) -> Vec<String> {
+    state.default_glossary.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
+}
+
+#[tauri::command]
+fn set_settings(state: State<AppState>, settings: Settings) -> CmdResult<()> {
+    state.store.save_settings(&settings).map_err(err)
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadProgress {
+    received: u64,
+    total: u64,
+}
+
+/// Download whatever `quality` needs that is missing, reporting combined progress.
+#[tauri::command]
+async fn download_models(app: AppHandle, state: State<'_, AppState>, quality: Quality) -> CmdResult<()> {
+    let dir = state.store.models_dir();
+    let needed: Vec<ModelId> = std::iter::once(quality.model())
+        .chain(models::SPEAKER_MODELS)
+        .filter(|m| !models::is_installed(&dir, *m))
+        .collect();
+    let total: u64 = needed.iter().map(|m| models::spec(*m).size).sum();
+    let cancel = Arc::new(AtomicBool::new(false));
+    *state.download_cancel.lock().unwrap() = Some(cancel.clone());
+    let mut done = 0;
+    for id in needed {
+        let base = done;
+        let app2 = app.clone();
+        models::download(
+            &dir,
+            id,
+            move |received, _| {
+                app2.emit("download", DownloadProgress { received: base + received, total }).ok();
+            },
+            cancel.clone(),
+        )
+        .await
+        .map_err(err)?;
+        done += models::spec(id).size;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_download(state: State<AppState>) {
+    if let Some(c) = state.download_cancel.lock().unwrap().as_ref() {
+        c.store(true, Ordering::Relaxed);
+    }
+}
+
+#[tauri::command]
+fn write_file(path: PathBuf, bytes: Vec<u8>) -> CmdResult<()> {
+    std::fs::write(path, bytes).map_err(err)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .setup(|app| {
+            let data = app.path().app_data_dir()?;
+            let resources = app.path().resource_dir()?.join("resources");
+            let store = Arc::new(Store::new(data));
+            let default_glossary = std::fs::read_to_string(resources.join("default_glossary.txt")).unwrap_or_default();
+            let jobs = Jobs::start(app.handle().clone(), store.clone(), resources.join("wordlists"), default_glossary.clone());
+            app.manage(AppState { store, jobs, download_cancel: Mutex::new(None), default_glossary });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            app_info,
+            list_transcripts,
+            get_transcript,
+            start_transcription,
+            cancel_transcription,
+            retry_transcription,
+            delete_transcript,
+            update_meta,
+            save_doc,
+            get_glossary,
+            set_glossary,
+            default_glossary,
+            set_settings,
+            download_models,
+            cancel_download,
+            write_file,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

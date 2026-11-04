@@ -1,0 +1,182 @@
+//! Files in the app data folder.
+//!
+//! ```text
+//! transcripts/<id>/meta.json     what the library lists
+//! transcripts/<id>/result.json   the engine's output, never modified
+//! transcripts/<id>/doc.json      the edited document (written by the editor)
+//! glossary.json, settings.json
+//! models/
+//! ```
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+
+use crate::engine::models::Quality;
+use crate::engine::pipeline::Transcript;
+use crate::jobs::JobOptions;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Status {
+    Queued,
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Meta {
+    pub id: String,
+    pub title: String,
+    pub audio_path: PathBuf,
+    /// Milliseconds since the Unix epoch.
+    pub created_at: u64,
+    pub status: Status,
+    #[serde(default)]
+    pub error: Option<String>,
+    pub options: JobOptions,
+    #[serde(default)]
+    pub duration: Option<f64>,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub speaker_names: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Glossary {
+    pub terms: Vec<String>,
+    /// How often each term appeared in finished transcripts; frequent terms
+    /// go first in the recognition prompt.
+    #[serde(default)]
+    pub usage: std::collections::HashMap<String, u32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub quality: Quality,
+    pub language: Option<String>,
+    pub skip_seconds: f64,
+    pub shortcut_play_pause: String,
+    pub shortcut_back: String,
+    pub shortcut_forward: String,
+    pub click_to_seek: bool,
+    pub ui_language: Option<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            quality: Quality::Accurate,
+            language: None,
+            skip_seconds: 3.0,
+            shortcut_play_pause: "Control+Alt+Space".into(),
+            shortcut_back: "Control+Alt+Left".into(),
+            shortcut_forward: "Control+Alt+Right".into(),
+            click_to_seek: true,
+            ui_language: None,
+        }
+    }
+}
+
+pub struct Store {
+    root: PathBuf,
+}
+
+impl Store {
+    pub fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    pub fn models_dir(&self) -> PathBuf {
+        self.root.join("models")
+    }
+
+    fn dir(&self, id: &str) -> PathBuf {
+        self.root.join("transcripts").join(id)
+    }
+
+    pub fn list(&self) -> Result<Vec<Meta>> {
+        let dir = self.root.join("transcripts");
+        let mut out = Vec::new();
+        let Ok(entries) = std::fs::read_dir(&dir) else { return Ok(out) };
+        for e in entries.flatten() {
+            if let Ok(meta) = read_json::<Meta>(&e.path().join("meta.json")) {
+                out.push(meta);
+            }
+        }
+        out.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(out)
+    }
+
+    pub fn meta(&self, id: &str) -> Result<Meta> {
+        read_json(&self.dir(id).join("meta.json"))
+    }
+
+    pub fn save_meta(&self, meta: &Meta) -> Result<()> {
+        write_json(&self.dir(&meta.id).join("meta.json"), meta)
+    }
+
+    pub fn result(&self, id: &str) -> Result<Option<Transcript>> {
+        let p = self.dir(id).join("result.json");
+        if p.exists() { read_json(&p).map(Some) } else { Ok(None) }
+    }
+
+    pub fn save_result(&self, id: &str, t: &Transcript) -> Result<()> {
+        write_json(&self.dir(id).join("result.json"), t)
+    }
+
+    pub fn doc(&self, id: &str) -> Result<Option<serde_json::Value>> {
+        let p = self.dir(id).join("doc.json");
+        if p.exists() { read_json(&p).map(Some) } else { Ok(None) }
+    }
+
+    pub fn save_doc(&self, id: &str, doc: &serde_json::Value) -> Result<()> {
+        write_json(&self.dir(id).join("doc.json"), doc)
+    }
+
+    pub fn delete(&self, id: &str) -> Result<()> {
+        std::fs::remove_dir_all(self.dir(id)).context("could not delete the transcript")
+    }
+
+    pub fn glossary(&self, default_terms: &str) -> Glossary {
+        read_json(&self.root.join("glossary.json")).unwrap_or_else(|_| Glossary {
+            terms: default_terms.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect(),
+            usage: Default::default(),
+        })
+    }
+
+    pub fn save_glossary(&self, g: &Glossary) -> Result<()> {
+        write_json(&self.root.join("glossary.json"), g)
+    }
+
+    pub fn settings(&self) -> Settings {
+        read_json(&self.root.join("settings.json")).unwrap_or_default()
+    }
+
+    pub fn save_settings(&self, s: &Settings) -> Result<()> {
+        write_json(&self.root.join("settings.json"), s)
+    }
+}
+
+fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
+    let bytes = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+    serde_json::from_slice(&bytes).with_context(|| format!("cannot parse {}", path.display()))
+}
+
+/// Write through a temporary file so a crash never leaves half a file.
+fn write_json<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec(value)?)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
