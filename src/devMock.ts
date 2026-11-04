@@ -86,6 +86,19 @@ let glossary: Glossary = {
   usage: { "Dvořák": 41, "Janáček": 12, "Martinů": 9 },
 };
 const setup = new URLSearchParams(location.search).has("setup");
+let installed = !setup;
+
+/** Plays a model download over about forty seconds. */
+async function fakeDownload() {
+  const { emit } = await import("@tauri-apps/api/event");
+  const total = 3_141_585_688;
+  for (let i = 1; i <= 80; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    await emit("download", { received: Math.round((total * i) / 80), total });
+  }
+  installed = true;
+  return null;
+}
 if (new URLSearchParams(location.search).has("noglossary")) glossary = { terms: [], usage: {} };
 
 mockWindows("main");
@@ -93,7 +106,9 @@ mockIPC((cmd, args) => {
   const a = args as Record<string, unknown>;
   switch (cmd) {
     case "app_info":
-      return { installed: { accurate: !setup, fast: false, speakers: !setup }, settings, locale: "fr-FR" };
+      return { installed: { accurate: installed, fast: false, speakers: installed }, settings, locale: "fr-FR" };
+    case "download_models":
+      return fakeDownload();
     case "list_transcripts":
       return transcripts;
     case "get_transcript":
