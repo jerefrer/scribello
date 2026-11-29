@@ -5,11 +5,17 @@
 <h1 align="center">Scribello</h1>
 
 <p align="center">
-  <em>Your recordings, written out — privately, on your own computer.</em>
+  <strong>Drop a recording. Teach it your words.<br />Click any word to hear it and fix it.</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/jerefrer/scribello/releases/latest"><img src="https://img.shields.io/github/v/release/jerefrer/scribello?style=flat-square&label=download&color=b9562a" alt="Latest release" /></a>
+  <sub><strong>A glossary, not a find-and-replace</strong> — your names and terms guide the recognition itself<br />
+  <strong>Click a word, hear it</strong> — the audio jumps there and you type the fix in place<br />
+  <strong>Media keys and shortcuts</strong> — play and rewind from Word or any other app</sub>
+</p>
+
+<p align="center">
+  <a href="https://github.com/jerefrer/scribello/releases/latest"><img src="https://img.shields.io/github/v/release/jerefrer/scribello?style=flat-square&label=download&color=2e5aa6" alt="Latest release" /></a>
   <img src="https://img.shields.io/badge/macOS%20·%20Windows%20·%20Linux-5c524a?style=flat-square" alt="macOS, Windows, Linux" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5c524a?style=flat-square" alt="MIT licence" /></a>
   <img src="https://img.shields.io/badge/100%25-offline-4f7a52?style=flat-square" alt="Works offline" />
@@ -27,20 +33,41 @@
 
 ---
 
-Drop an interview, a lecture, a meeting or a podcast into Scribello. A few
-minutes later you have a clean transcript: who said what, every name spelled
-the way you spell it, and every word linked to the moment it was spoken.
+Give Scribello an interview, a lecture, a meeting or a podcast. A few minutes
+later you have a clean transcript: who said what, every name spelled your way,
+every word tied to its sound. Hear a mistake? Click it, type the fix, keep
+listening.
 
+There is nothing to learn: drop a file, watch it write, fix what needs fixing.
 Nothing leaves your computer. No account, no subscription, no upload.
+
+## Fix it right where you hear it
+
+The transcript *is* the player. No juggling between an audio app and a text
+file:
+
+- **Click any word** — the audio jumps back to it and your cursor is already
+  there. Type the correction as in any document and keep listening.
+- **The word being spoken is highlighted**, so you never lose your place.
+- **Your keyboard's media keys just work**, from any app, even while you type
+  in Word: <kbd>⏯</kbd> plays and pauses, <kbd>⏮</kbd> and <kbd>⏭</kbd> skip
+  back and forward 3 seconds.
+- **No media keys? Global shortcuts do the same**, and you can change them in
+  Settings:
+
+  | macOS | Windows / Linux | Action |
+  | --- | --- | --- |
+  | <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>Space</kbd> | <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Space</kbd> | Play / pause |
+  | <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>←</kbd> / <kbd>→</kbd> | <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>←</kbd> / <kbd>→</kbd> | Back / forward 3 seconds |
 
 ## What it does
 
 - **Drag, drop, done.** Any audio or video file — MP3, M4A, WAV, MP4, MOV and more.
 - **Top-quality recognition, locally.** Whisper large-v3 runs on your own machine, on the graphics chip when there is one. A faster model is one click away.
 - **Speakers told apart.** Paragraphs are labelled by voice. Name a speaker once and it changes everywhere.
-- **A glossary that knows your words.** Add the names, jargon and foreign terms of your field. Scribello listens for them and spells them exactly as you wrote them, diacritics included. Every correction is underlined and can be undone in one click.
-- **Edit like a document, listen like a player.** Click any word to hear it; the word being spoken is highlighted as the audio plays.
-- **Type in Word, drive the audio from anywhere.** Global shortcuts play, pause and skip back while you work in another app.
+- **Your own glossary, used by the recognition itself.** Add the names, jargon and foreign terms of your field. They are given to the speech model *before* it listens — not just swapped in afterwards — and anything still slightly off is brought to your exact spelling, diacritics included. Every correction is underlined and can be undone in one click.
+- **Edit like a document, listen like a player.** Click any word to hear it again and correct it on the spot ([details above](#fix-it-right-where-you-hear-it)).
+- **Drive the audio from anywhere.** Your keyboard's media keys, or customisable global shortcuts, play, pause and skip while you work in another app.
 - **Export** to Word (.docx), plain text or subtitles (.srt), with or without timestamps and speaker names.
 - **Find anything.** Search every transcript at once, accents and capitals ignored.
 - **Stays up to date by itself.** New versions download quietly in the background.
@@ -114,9 +141,11 @@ request carries (your IP address, the app's name and version).
 ## The glossary
 
 Speech recognition stumbles on proper names and specialist vocabulary.
-Scribello's glossary fixes this in two ways: the terms you use most are given
-to the model as a hint before it listens, and every term is then used to
-correct close misspellings in the result (`Dvorak` → `Dvořák`). Common words
+Scribello's glossary is yours to fill, and it works at two levels. First, it
+shapes the recognition itself: your terms (the ones you use most, as many as
+the model accepts) are given to it as context before it listens, so it expects them and writes them down correctly
+in the first place — this is not a find-and-replace pass. Second, every term
+is used to correct the close misspellings that remain (`Dvorak` → `Dvořák`). Common words
 are protected, so the glossary never turns an ordinary word into a name.
 
 The glossary starts empty. Add terms one by one, or import a text file with one
