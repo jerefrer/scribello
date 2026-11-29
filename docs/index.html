@@ -107,12 +107,6 @@
     .shot { margin: 64px auto 0; max-width: 1040px; }
     .shot img { width: 100%; height: auto; display: block; }
 
-    /* ---------- Promise band ---------- */
-    .promise {
-      margin: 56px auto 0; max-width: 760px; text-align: center;
-      font-family: var(--serif); font-size: clamp(20px, 2.6vw, 25px); line-height: 1.5; color: var(--ink);
-    }
-    .promise em { color: var(--accent); font-style: normal; }
 
     /* ---------- Sections ---------- */
     section.block { margin-top: 112px; }
@@ -138,8 +132,13 @@
       list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px 32px;
       max-width: 940px; margin: 44px auto 0;
     }
-    .facts li { padding-top: 14px; border-top: 2px solid var(--accent-soft); color: var(--ink-soft); font-size: 15px; line-height: 1.55; }
+    .facts li { color: var(--ink-soft); font-size: 15px; line-height: 1.55; }
     .facts strong { display: block; color: var(--ink); font-size: 16.5px; font-weight: 600; margin-bottom: 4px; }
+    .facts .ic {
+      display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; margin-bottom: 12px;
+      border-radius: 10px; background: var(--accent-soft); color: var(--accent);
+    }
+    .facts .ic svg { width: 19px; height: 19px; }
 
     /* Glossary demo */
     .glossary { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; align-items: center; margin-top: 48px; }
@@ -168,6 +167,14 @@
     .keys { list-style: none; margin-top: 22px; display: grid; gap: 10px; font-size: 14.5px; color: var(--ink-soft); }
     .keys li { display: flex; align-items: center; gap: 12px; }
     .keys .combo { display: inline-flex; gap: 4px; flex: none; min-width: 128px; }
+    .clickword {
+      position: relative; font-family: var(--serif); font-size: 15px; color: var(--ink);
+      background: var(--highlight); border-radius: 4px; padding: 0 5px; line-height: 1.5;
+    }
+    .clickword .cursor {
+      position: absolute; left: 58%; top: 48%; width: 15px; height: 19px;
+      fill: var(--ink); stroke: var(--panel); stroke-width: 1.3; stroke-linejoin: round;
+    }
     kbd {
       font-family: var(--sans); font-size: 12.5px; font-weight: 500; color: var(--ink);
       background: var(--panel); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px;
@@ -286,7 +293,6 @@
       <img src="screenshot-editor.png" alt="Scribello: a transcript with named speakers, glossary corrections and the spoken word highlighted" />
     </figure>
 
-    <p class="promise">Who said what, every name spelled your way, every word tied to its sound. Hear a mistake? <em>Click it, type the fix</em>, keep listening.</p>
 
     <section class="block">
       <h2>From recording to finished text</h2>
@@ -316,7 +322,7 @@
           <p class="lede">No going back and forth between a player and a text file. The transcript <em>is</em> the player.</p>
           <p class="body">Hear something wrong? Click the word: the audio jumps back to it and your cursor is already there. Type the correction like in any document and carry on listening. The word being spoken stays highlighted, so you never lose your place.</p>
           <ul class="keys">
-            <li><span class="combo"><kbd>Click</kbd></span> Jump the audio to that word, ready to edit</li>
+            <li><span class="combo"><span class="clickword">word<svg class="cursor" viewBox="0 0 16 20" aria-hidden="true"><path d="M1.5 1.5v14.2l3.6-3.4 2.4 5.6 2.6-1.1-2.4-5.5h5z"/></svg></span></span> Click a word: the audio jumps there, ready to edit</li>
             <li><span class="combo"><kbd>⏮</kbd><kbd>⏯</kbd><kbd>⏭</kbd></span> Your keyboard's media keys: back, play / pause, forward — from any app</li>
             <li><span class="combo"><kbd>⌥</kbd><kbd>⌘</kbd><kbd>Space</kbd></span> No media keys? Play / pause</li>
             <li><span class="combo"><kbd>⌃</kbd><kbd>⌥</kbd><kbd>←</kbd><kbd>→</kbd></span> Back or forward 3 s — all shortcuts can be changed</li>
@@ -369,12 +375,12 @@
     <section class="block">
       <h2>And everything around it</h2>
       <ul class="facts">
-        <li><strong>Accurate, even offline</strong> Whisper large-v3 on your own machine, sped up by the graphics chip.</li>
-        <li><strong>Dozens of languages</strong> Detected automatically, passage by passage.</li>
-        <li><strong>Speakers told apart</strong> Name someone once and it follows them everywhere.</li>
-        <li><strong>Export anywhere</strong> Word, plain text or subtitles, with or without timestamps.</li>
-        <li><strong>Find anything</strong> Search every transcript at once, accents ignored.</li>
-        <li><strong>Always up to date</strong> New versions install quietly in the background.</li>
+        <li><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4M8 6v12M12 8v8M16 4v16M20 10v4"/></svg></span><strong>Top-quality recognition</strong> Whisper large-v3 runs on your own computer, using its graphics processor when it has one.</li>
+        <li><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.6 5.2 3.6 8.5s-1.2 6.1-3.6 8.5c-2.4-2.4-3.6-5.2-3.6-8.5S9.6 5.9 12 3.5z"/></svg></span><strong>Dozens of languages</strong> Detected automatically, passage by passage.</li>
+        <li><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.8-3 3-4.6 5.5-4.6S13.7 16 14.5 19"/><circle cx="17" cy="9" r="2.4"/><path d="M15.8 13.6c2.2.1 3.9 1.6 4.7 4.4"/></svg></span><strong>Speakers told apart</strong> Name someone once and it follows them everywhere.</li>
+        <li><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5z"/><path d="M14 3.5v5h5M12 11.5v6m0 0 2.5-2.5M12 17.5l-2.5-2.5"/></svg></span><strong>Export anywhere</strong> Word, plain text or subtitles, with or without timestamps.</li>
+        <li><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></span><strong>Find anything</strong> Search every transcript at once, accents ignored.</li>
+        <li><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/></svg></span><strong>Always up to date</strong> New versions install quietly in the background.</li>
       </ul>
     </section>
 
