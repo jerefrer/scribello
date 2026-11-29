@@ -159,6 +159,7 @@ fn run_one(
         options.glossary.len()
     );
     let started = Instant::now();
+    let _activity = crate::activity::Activity::begin("Transcribing a recording");
     let emitter = app.clone();
     let job_id = id.to_string();
     let decile = std::sync::atomic::AtomicU32::new(0);

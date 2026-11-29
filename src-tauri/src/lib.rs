@@ -1,3 +1,4 @@
+mod activity;
 pub mod engine;
 mod jobs;
 mod search;
