@@ -162,7 +162,7 @@ function TranscriptItem({ meta, hit, active, onClick }: { meta: Meta; hit?: Sear
   if (meta.status === "running") {
     const pct = job ? Math.round(job.fraction * 100) : 0;
     subtitle = <span className="text-accent">{t("status.running")} {pct > 0 ? `${pct} %` : ""}</span>;
-    indicator = <Ring value={job && job.stage !== "loadingModel" && job.fraction > 0 ? job.fraction : null} size={15} />;
+    indicator = <Ring value={job && job.stage !== "loadingModel" && job.stage !== "findingSpeakers" && job.fraction > 0 ? job.fraction : null} size={15} />;
   } else if (meta.status === "queued") {
     subtitle = t("status.queued");
     indicator = <span className="pulse-soft h-2 w-2 rounded-full bg-muted" />;

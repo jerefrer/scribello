@@ -78,8 +78,8 @@ function ProgressView({ meta, job }: { meta: Meta; job?: LiveJob }) {
   }, [job?.words.length]);
 
   const fraction = job?.fraction ?? 0;
-  // Loading the model reports no progress: show motion so it does not look stuck.
-  const indeterminate = !job || job.stage === "loadingModel" || fraction === 0;
+  // Loading the model and telling voices apart report no progress: show motion so they do not look stuck.
+  const indeterminate = !job || job.stage === "loadingModel" || job.stage === "findingSpeakers" || fraction === 0;
   let remaining: string | null = null;
   if (job?.transcribingSince && fraction - job.fractionAtTranscribing > 0.03) {
     const elapsed = (now - job.transcribingSince) / 1000;
