@@ -67,18 +67,26 @@ React UI (Vite, TypeScript)          Rust core (Tauri 2)
 ### Transcription pipeline
 
 1. Decode the file to mono f32, resample to 16 kHz.
-2. Diarize the whole recording (skipped when the user says one speaker).
+2. Diarize the whole recording on the CPU, in parallel with the next steps
+   (skipped when the user says one speaker).
 3. Cut into ~60 s chunks at the quietest point within ±20 s of each mark.
    A loop can never outlive its chunk.
-4. Transcribe each chunk with the glossary prompt (the benchmark's "carried"
-   arm, done by chunking rather than whisper.cpp's carry flag). Word times come
-   from DTW token timestamps, merged into words.
-5. Repetition guard: if a chunk's text repeats the same phrase three or more
-   times in a row, transcribe it again without prompt and with temperature;
-   keep the less repetitive result.
-6. Normalise spelling against the full glossary (port of
+4. Detect each chunk's language among the ones the user chose (any when none).
+   The detector needs about 30 s to tell speech from singing, music or a
+   language it does not know: a window it is not confident about is not
+   decoded and becomes an "untranscribed passage" paragraph that plays the
+   audio when clicked. It needs about 10 s to tell languages apart, since a
+   longer window hides an interpreter taking over: a tile it is sure of
+   overrules the language of its window.
+5. Transcribe each chunk in its language with the glossary prompt (the
+   benchmark's "carried" arm, done by chunking rather than whisper.cpp's carry
+   flag). Word times come from DTW token timestamps, merged into words.
+6. Repetition guard: if a chunk's text repeats the same phrase three or more
+   times in a row, or a word repeats a run of letters inside itself, transcribe
+   it again without prompt and with temperature; keep the less repetitive result.
+7. Normalise spelling against the full glossary (port of
    `benchmark/normalize.py`), recording each replacement with the heard form.
-7. Give each word the speaker whose diarization turn overlaps it most; start a
+8. Give each word the speaker whose diarization turn overlaps it most; start a
    paragraph at each speaker change, and at sentence ends after long pauses or
    long paragraphs.
 

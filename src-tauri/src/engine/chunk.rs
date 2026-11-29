@@ -48,6 +48,17 @@ pub fn plan(samples: &[f32]) -> Vec<Range<usize>> {
         .collect()
 }
 
+/// Where to split a piece in two: the quietest moment of its middle third,
+/// as a sample offset.
+pub fn split_point(samples: &[f32]) -> usize {
+    let db = frame_levels(samples);
+    let (lo, hi) = (db.len() / 3, db.len() * 2 / 3);
+    if hi <= lo {
+        return samples.len() / 2;
+    }
+    (quietest(&db, lo, hi) * FRAME).min(samples.len())
+}
+
 fn frame_levels(samples: &[f32]) -> Vec<f32> {
     samples
         .chunks(FRAME)
@@ -158,5 +169,20 @@ mod tests {
         assert!(pieces.windows(2).all(|w| w[0].end == w[1].start));
         assert_eq!(pieces.last().unwrap().end, samples.len());
         assert!(pieces.iter().all(|p| p.len() <= 80 * SR));
+    }
+
+    #[test]
+    fn should_split_in_the_pause_when_the_middle_third_has_one() {
+        // Arrange: 30 s of sound with a quiet half second at 12 s.
+        let mut samples = tone(30.0);
+        for s in &mut samples[12 * SR..12 * SR + SR / 2] {
+            *s = 0.0;
+        }
+
+        // Act
+        let at = split_point(&samples) as f64 / SR as f64;
+
+        // Assert
+        assert!((12.0..12.5).contains(&at), "split at {at}");
     }
 }

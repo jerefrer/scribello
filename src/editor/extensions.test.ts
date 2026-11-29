@@ -24,7 +24,7 @@ function doc() {
       },
       { speaker: 1, start: 5, words: [{ text: "Yes,", start: 5, end: 5.3, prob: 1 }, { text: "hello.", start: 5.4, end: 6, prob: 1 }] },
     ],
-  });
+  }, () => "[skipped]");
   return PMNode.fromJSON(schema, json);
 }
 
@@ -148,5 +148,25 @@ describe("findMatches", () => {
 
     // Assert
     expect(matches).toEqual([]);
+  });
+});
+
+describe("untranscribed passages", () => {
+  it("should become one italic paragraph that plays the passage when clicked", () => {
+    // Arrange
+    const json = transcriptToDoc(
+      { language: "en", duration: 60, speakers: 1, paragraphs: [{ speaker: 0, start: 12, words: [], skippedUntil: 40 }] },
+      (s) => `[skipped ${s}s]`,
+    );
+
+    // Act
+    const node = PMNode.fromJSON(schema, json);
+    const p = node.firstChild!;
+    const mark = p.firstChild!.marks.find((m) => m.type.name === "w")!;
+
+    // Assert
+    expect(p.attrs.skipped).toBe(true);
+    expect(p.textContent).toBe("[skipped 28s]");
+    expect([mark.attrs.s, mark.attrs.e]).toEqual([12, 40]);
   });
 });

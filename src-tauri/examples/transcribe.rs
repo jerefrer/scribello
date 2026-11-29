@@ -1,6 +1,7 @@
 //! End-to-end check without the UI:
 //! cargo run --release --example transcribe -- <audio> [fast] [speakers]
 //! Models are read from $SCRIBELLO_MODELS (default: the app's data folder).
+//! $SCRIBELLO_LANGUAGES lists the expected languages, e.g. "en,fr" (default: any).
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -28,7 +29,8 @@ async fn main() -> anyhow::Result<()> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let glossary: Vec<String> = std::fs::read_to_string(root.join("resources/glossaries/buddhism.txt"))?
         .lines().filter(|l| !l.is_empty()).map(String::from).collect();
-    let opts = Options { language: None, speakers, quality, glossary };
+    let languages: Vec<String> = std::env::var("SCRIBELLO_LANGUAGES").map(|l| l.split(',').map(String::from).collect()).unwrap_or_default();
+    let opts = Options { languages, speakers, quality, glossary };
     let paths = Paths { models: models_dir, wordlists: root.join("resources/wordlists") };
     let t = Instant::now();
     let transcript = tokio::task::spawn_blocking(move || {
@@ -39,6 +41,10 @@ async fn main() -> anyhow::Result<()> {
     }).await??;
     eprintln!("done in {:.0}s for {:.0}s of audio, {} speakers", t.elapsed().as_secs_f64(), transcript.duration, transcript.speakers);
     for p in &transcript.paragraphs {
+        if let Some(end) = p.skipped_until {
+            println!("\n[{}:{:02}] [not transcribed until {}:{:02}]", (p.start / 60.0) as u32, (p.start % 60.0) as u32, (end / 60.0) as u32, (end % 60.0) as u32);
+            continue;
+        }
         let text: Vec<String> = p.words.iter().map(|w| match &w.heard {
             Some(h) => format!("{}[{}]", w.text, h),
             None => w.text.clone(),

@@ -126,6 +126,11 @@ button {
   color: var(--color-ink-soft);
 }
 
+.transcript p[data-skipped] {
+  font-style: italic;
+  color: var(--color-muted);
+}
+
 .transcript .w-now {
   background: var(--color-highlight);
   border-radius: 3px;

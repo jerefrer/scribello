@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Check } from "lucide-react";
 import type { Quality, Settings } from "../lib/api";
-import { SPOKEN_LANGUAGES, useI18n, type Key } from "../lib/i18n";
+import { useI18n, type Key } from "../lib/i18n";
 import { useApp } from "../state";
 import { gb, MODEL_SIZE } from "./Home";
 import { Button, Kbd, ProgressBar, Segmented, Select, Toggle } from "./ui";
 import { prettyAccelerator } from "../lib/shortcuts";
+import { LanguagePicker } from "./LanguagePicker";
 import { useUpdater } from "../lib/updater";
 
 /** Convert a keyboard event to a Tauri accelerator, or null if it is not a valid global shortcut. */
@@ -146,14 +147,7 @@ export function SettingsPage() {
             </Row>
             <Row label={t("settings.defaultLanguage")}>
               <div className="w-56">
-                <Select
-                  value={s.language ?? "auto"}
-                  onChange={(v) => set({ language: v === "auto" ? null : v })}
-                  options={[
-                    { value: "auto", label: t("lang.auto") },
-                    ...SPOKEN_LANGUAGES.map((c) => ({ value: c as string, label: t(`lang.${c}` as Key) })),
-                  ]}
-                />
+                <LanguagePicker value={s.languages} onChange={(v) => set({ languages: v })} />
               </div>
             </Row>
           </Section>

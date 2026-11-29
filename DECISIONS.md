@@ -89,6 +89,15 @@
 
 ---
 
+## 2026-11-05 — Detect language per passage, at two time scales
+**Chosen:** The user lists the languages to expect (empty means any). Each chunk is judged on windows of up to 30 s: below 0.4 for the expected languages, the window is not decoded and becomes a marked, clickable passage. Inside a window, tiles of up to 15 s (cut at quiet moments) change the language only when they score at least 0.75. A short unrecognized window between speech, or a lone tile of another language between agreeing neighbours, gives way to its surroundings.
+**Alternatives:** One forced language (0.1). Splitting by speaker first: diarization of a 3h11 file took over 30 minutes with no progress callback, so it stays parallel. Recursive halving of unclear 30 s windows: left passages translated where an interpreter takes over, because a window with 20 s of English then 10 s of French scored French 0.87. 10 s tiles alone: fixed that, but a line of chant scores English 0.96 and a real greeting 0.47 at that length, so speech was lost and hallucinations came back. Naming the unknown language: Whisper cannot identify Tibetan (it scored Chinese, Russian, Urdu), hence the generic message.
+**Why:** Measured on a real interpreted teaching with Tibetan chanting: the detector needs about 30 s to tell speech from everything else, and about 10 s to tell two languages apart. The two-scale run was the only one of the three to both keep the greeting and fix the passages checked for translation. Low confidence is language-neutral, so the app stays useful beyond Buddhist teachings.
+**Trade-offs:** About 3 minutes of chant still come out as phonetic syllables, because Whisper can score it confidently, and Whisper's stock phrases can still appear ("Satsang with Mooji", "Sous-titrage Société Radio-Canada"). Up to a minute of real speech can be left out (39 s and 19 s on the 3h11 test), marked and clickable. A few words can still be translated right at a language change. Thresholds come from one recording. Instrumental music is not caught (measured 2026-11-29): 40 s of a real instrumental track and 35 s of synthetic chords scored 0.6–0.8 for the expected languages, so they were decoded and gave one stock phrase each ("Sous-titrage ST' 501", "Shabbat shalom"); Whisper's no-speech probability stays at 0 in this setup and the phrase is decoded with 0.6–0.9 token confidence, so neither can filter it. Switching between English and French on a synthetic interpreted talk was exact.
+**Revisit if:** Other recordings show different scores, or a dedicated language or music classifier becomes easy to ship.
+
+---
+
 ## 2026-11-29 — Accent colour: lapis
 **User decision:** The accent moves from terracotta (#b9562a) to lapis blue (#2e5aa6, hover #234786, tint #e1e8f5), in the app, the website, the README badge and the icon (gradient #4373c2 → #203f78).
 **Alternatives:** Vermilion, deep teal, plum and saffron were mocked up on the same screen.

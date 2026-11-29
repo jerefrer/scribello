@@ -34,6 +34,11 @@ function sample(): Transcript {
     t += 1.2;
     return { speaker, start, words };
   });
+  // ?music: the Largo is then played, which Scribello leaves untranscribed.
+  if (new URLSearchParams(location.search).has("music")) {
+    paragraphs.push({ speaker: 1, start: t, words: [], skippedUntil: t + 48 } as (typeof paragraphs)[number]);
+    t += 48;
+  }
   return { language: "en", duration: t, speakers: 2, paragraphs };
 }
 
@@ -45,7 +50,7 @@ const transcripts: Meta[] = [
     audioPath: "/x/team-meeting.m4a",
     createdAt: now - 60_000,
     status: "running",
-    options: { language: null, speakers: null, quality: "accurate", useGlossary: true },
+    options: { languages: [], speakers: null, quality: "accurate", useGlossary: true },
     speakerNames: [],
   },
   {
@@ -56,7 +61,7 @@ const transcripts: Meta[] = [
     status: "done",
     duration: 1512,
     language: "en",
-    options: { language: null, speakers: null, quality: "accurate", useGlossary: true },
+    options: { languages: [], speakers: null, quality: "accurate", useGlossary: true },
     speakerNames: ["Claire Martin", "Tomáš Novák"],
   },
   {
@@ -66,14 +71,14 @@ const transcripts: Meta[] = [
     createdAt: now - 3600_000 * 24 * 40,
     status: "failed",
     error: "interrupted",
-    options: { language: "fr", speakers: 1, quality: "fast", useGlossary: true },
+    options: { languages: ["fr"], speakers: 1, quality: "fast", useGlossary: true },
     speakerNames: [],
   },
 ];
 
 let settings: Settings = {
   quality: "accurate",
-  language: null,
+  languages: [],
   skipSeconds: 3,
   shortcutPlayPause: "CommandOrControl+Alt+Space",
   shortcutBack: "Control+Alt+Left",

@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
 
 use crate::engine::models::Quality;
 use crate::engine::pipeline::Transcript;
@@ -61,7 +61,9 @@ pub struct Glossary {
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub quality: Quality,
-    pub language: Option<String>,
+    /// Languages spoken in the recordings; empty means any.
+    #[serde(alias = "language", deserialize_with = "one_or_many")]
+    pub languages: Vec<String>,
     pub skip_seconds: f64,
     pub shortcut_play_pause: String,
     pub shortcut_back: String,
@@ -76,7 +78,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             quality: Quality::Accurate,
-            language: None,
+            languages: Vec::new(),
             skip_seconds: 3.0,
             shortcut_play_pause: "CommandOrControl+Alt+Space".into(),
             shortcut_back: "Control+Alt+Left".into(),
@@ -166,6 +168,21 @@ impl Store {
     }
 }
 
+/// The language choice in both shapes: a list (since 0.2), or the single code
+/// or null that 0.1 stored under "language".
+pub fn one_or_many<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Shape {
+        Many(Vec<String>),
+        One(Option<String>),
+    }
+    Ok(match Shape::deserialize(d)? {
+        Shape::Many(v) => v,
+        Shape::One(o) => o.into_iter().collect(),
+    })
+}
+
 fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
     let bytes = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
     serde_json::from_slice(&bytes).with_context(|| format!("cannot parse {}", path.display()))
@@ -208,6 +225,45 @@ mod tests {
         // Assert
         assert!(s.auto_update);
         assert_eq!(s.skip_seconds, 5.0);
+    }
+
+    #[test]
+    fn should_read_the_single_language_when_settings_come_from_0_1() {
+        // Arrange
+        let one = r#"{"language":"fr"}"#;
+        let auto = r#"{"language":null}"#;
+
+        // Act
+        let one: Settings = serde_json::from_str(one).unwrap();
+        let auto: Settings = serde_json::from_str(auto).unwrap();
+
+        // Assert
+        assert_eq!(one.languages, vec!["fr"]);
+        assert!(auto.languages.is_empty());
+    }
+
+    #[test]
+    fn should_read_the_language_list_when_options_name_several() {
+        // Arrange
+        let json = r#"{"languages":["en","fr"],"speakers":null,"quality":"accurate","useGlossary":true}"#;
+
+        // Act
+        let o: JobOptions = serde_json::from_str(json).unwrap();
+
+        // Assert
+        assert_eq!(o.languages, vec!["en", "fr"]);
+    }
+
+    #[test]
+    fn should_read_the_single_language_when_options_come_from_0_1() {
+        // Arrange
+        let json = r#"{"language":"en","speakers":null,"quality":"accurate","useGlossary":true}"#;
+
+        // Act
+        let o: JobOptions = serde_json::from_str(json).unwrap();
+
+        // Assert
+        assert_eq!(o.languages, vec!["en"]);
     }
     use std::sync::atomic::{AtomicU32, Ordering};
 

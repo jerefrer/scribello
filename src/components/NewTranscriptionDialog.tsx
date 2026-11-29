@@ -2,17 +2,18 @@ import { useEffect, useState } from "react";
 import { ChevronRight, FileAudio } from "lucide-react";
 import type { Quality } from "../lib/api";
 import { fileName } from "../lib/format";
-import { SPOKEN_LANGUAGES, useI18n, type Key } from "../lib/i18n";
+import { useI18n } from "../lib/i18n";
 import { useApp } from "../state";
 import { gb, MODEL_SIZE } from "./Home";
-import { Button, Field, Modal, ProgressBar, Segmented, Select, Toggle } from "./ui";
+import { LanguagePicker } from "./LanguagePicker";
+import { Button, Field, Modal, ProgressBar, Segmented, Toggle } from "./ui";
 
 type SpeakerChoice = "auto" | "1" | "2" | "3" | "4" | "5";
 
 export function NewTranscriptionDialog() {
   const { pendingFiles, setPendingFiles, info, submit, startDownload, download } = useApp();
   const { t, lang } = useI18n();
-  const [language, setLanguage] = useState<string>("auto");
+  const [languages, setLanguages] = useState<string[]>([]);
   const [speakers, setSpeakers] = useState<SpeakerChoice>("auto");
   const [quality, setQuality] = useState<Quality>("accurate");
   const [useGlossary, setUseGlossary] = useState(true);
@@ -22,7 +23,7 @@ export function NewTranscriptionDialog() {
   // Each new batch starts from the user's defaults.
   useEffect(() => {
     if (!pendingFiles || !info) return;
-    setLanguage(info.settings.language ?? "auto");
+    setLanguages(info.settings.languages);
     setQuality(info.settings.quality);
     setBusy(false);
   }, [pendingFiles, info]);
@@ -38,7 +39,7 @@ export function NewTranscriptionDialog() {
       return;
     }
     await submit(pendingFiles, {
-      language: language === "auto" ? null : language,
+      languages,
       speakers: speakers === "auto" ? null : Number(speakers),
       quality,
       useGlossary,
@@ -46,11 +47,6 @@ export function NewTranscriptionDialog() {
     setBusy(false);
     setPendingFiles(null);
   };
-
-  const languageOptions = [
-    { value: "auto", label: t("new.languageAuto") },
-    ...SPOKEN_LANGUAGES.map((l) => ({ value: l, label: t(`lang.${l}` as Key) })),
-  ];
 
   return (
     <Modal open onClose={close}>
@@ -68,8 +64,8 @@ export function NewTranscriptionDialog() {
         </div>
 
         <div className="mt-6 space-y-5">
-          <Field label={t("new.language")}>
-            <Select value={language} onChange={setLanguage} options={languageOptions} />
+          <Field label={t("new.language")} hint={t("new.languageHint")}>
+            <LanguagePicker value={languages} onChange={setLanguages} />
           </Field>
           <Field label={t("new.speakers")}>
             <Segmented<SpeakerChoice>

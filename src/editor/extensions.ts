@@ -20,6 +20,13 @@ export const SpeakerParagraph = Paragraph.extend({
         parseHTML: (el) => Number(el.getAttribute("data-speaker") ?? 0),
         renderHTML: (attrs) => ({ "data-speaker": attrs.speaker }),
       },
+      /** A passage left untranscribed; its text only describes it. */
+      skipped: {
+        default: false,
+        keepOnSplit: false,
+        parseHTML: (el) => el.hasAttribute("data-skipped"),
+        renderHTML: (attrs) => (attrs.skipped ? { "data-skipped": "" } : {}),
+      },
     };
   },
 });

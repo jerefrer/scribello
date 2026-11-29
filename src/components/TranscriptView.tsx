@@ -262,7 +262,7 @@ function EditorView({ meta, data, find, onRelocated }: { meta: Meta; data: Trans
   }, []);
 
   const initial = useMemo<JSONContent>(
-    () => (data.doc as JSONContent | null) ?? (data.result ? transcriptToDoc(data.result) : { type: "doc", content: [{ type: "paragraph" }] }),
+    () => (data.doc as JSONContent | null) ?? (data.result ? transcriptToDoc(data.result, (seconds) => t("doc.skipped", { duration: humanDuration(seconds) })) : { type: "doc", content: [{ type: "paragraph" }] }),
     [data],
   );
 

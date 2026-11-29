@@ -20,7 +20,9 @@ use crate::store::{Meta, Status, Store};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobOptions {
-    pub language: Option<String>,
+    /// Languages spoken in the recording; empty means any.
+    #[serde(alias = "language", default, deserialize_with = "crate::store::one_or_many")]
+    pub languages: Vec<String>,
     pub speakers: Option<u32>,
     pub quality: Quality,
     pub use_glossary: bool,
@@ -140,7 +142,7 @@ fn run_one(
     let mut glossary = store.glossary();
     let terms = if meta.options.use_glossary { prioritised(&glossary.terms, &glossary.usage) } else { Vec::new() };
     let options = Options {
-        language: meta.options.language.clone(),
+        languages: meta.options.languages.clone(),
         speakers: meta.options.speakers,
         quality: meta.options.quality,
         glossary: terms,

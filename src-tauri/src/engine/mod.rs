@@ -6,6 +6,7 @@ pub mod audio;
 pub mod chunk;
 pub mod diarize;
 pub mod glossary;
+pub mod language;
 pub mod models;
 pub mod pipeline;
 pub mod repeat;

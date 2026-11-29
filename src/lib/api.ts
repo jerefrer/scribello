@@ -18,6 +18,8 @@ export interface Paragraph {
   speaker: number;
   start: number;
   words: Word[];
+  /** Set on a passage left untranscribed (singing, music, unknown language): where it ends. */
+  skippedUntil?: number;
 }
 
 export interface Transcript {
@@ -28,7 +30,8 @@ export interface Transcript {
 }
 
 export interface JobOptions {
-  language: string | null;
+  /** Languages spoken; empty means any. */
+  languages: string[];
   speakers: number | null;
   quality: Quality;
   useGlossary: boolean;
@@ -49,7 +52,7 @@ export interface Meta {
 
 export interface Settings {
   quality: Quality;
-  language: string | null;
+  languages: string[];
   skipSeconds: number;
   shortcutPlayPause: string;
   shortcutBack: string;

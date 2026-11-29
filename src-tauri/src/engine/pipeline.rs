@@ -1,5 +1,7 @@
 //! One transcription from start to finish. See docs/design.md, "Transcription pipeline".
 
+use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,6 +14,7 @@ use super::asr::{Recognizer, Request};
 use super::audio::{self, SAMPLE_RATE};
 use super::diarize::{diarize, Turn};
 use super::glossary::{build_prompt, dictionary_from_lists, Normalizer};
+use super::language::{self, Verdict};
 use super::models::{self, ModelId, Quality};
 use super::types::Word;
 use super::{chunk, repeat, CANCELLED};
@@ -25,8 +28,9 @@ const SPEECH_FLOOR_DB: f32 = -45.0;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Options {
-    /// ISO 639-1 code, or `None` to detect.
-    pub language: Option<String>,
+    /// ISO 639-1 codes of the languages spoken; empty means any. Each piece
+    /// is decoded in the likeliest of them.
+    pub languages: Vec<String>,
     /// `None` estimates the number of speakers; `Some(1)` skips speaker detection.
     pub speakers: Option<u32>,
     pub quality: Quality,
@@ -37,6 +41,7 @@ pub struct Options {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Transcript {
+    /// The language most of the recording is in.
     pub language: String,
     pub duration: f64,
     pub speakers: u32,
@@ -59,6 +64,7 @@ pub enum Event {
     /// Overall progress, 0.0–1.0.
     Progress { fraction: f32 },
     Duration { seconds: f64 },
+    /// The language of the piece being transcribed, when it changes.
     Language { language: String },
     /// Newly transcribed words, for the live preview.
     Words { words: Vec<Word> },
@@ -119,54 +125,73 @@ impl Engine {
 
         emit(Event::Stage { stage: Stage::Transcribing });
         let prompt = build_prompt(&opts.glossary, PROMPT_BUDGET, |t| recognizer.count_tokens(t));
-        let pieces = chunk::plan(&samples);
-        let language = match &opts.language {
-            Some(l) => l.clone(),
-            None => {
-                let l = recognizer.detect_language(&samples, |s| loudest_db(s) >= SPEECH_FLOOR_DB)?;
-                emit(Event::Language { language: l.clone() });
-                l
-            }
-        };
-        let mut normalizer: Option<Normalizer> = None;
+        let mut normalizers: HashMap<String, Normalizer> = HashMap::new();
         let mut words: Vec<Word> = Vec::new();
+        let mut skipped: Vec<Range<f64>> = Vec::new();
+        let mut last_was_skipped = false;
+        let mut seconds_per_language: HashMap<String, f64> = HashMap::new();
+        let mut current_language: Option<String> = None;
         let total = samples.len() as f32;
+        let seconds = |r: &Range<usize>| (r.start as f64 / SAMPLE_RATE as f64)..(r.end as f64 / SAMPLE_RATE as f64);
 
-        for piece in pieces {
+        for piece in chunk::plan(&samples) {
             check(&cancel)?;
-            let slice = &samples[piece.clone()];
-            if loudest_db(slice) < SPEECH_FLOOR_DB {
+            if loudest_db(&samples[piece.clone()]) < SPEECH_FLOOR_DB {
                 continue;
             }
-            let base = DECODE_SHARE + (1.0 - DECODE_SHARE - SPEAKER_SHARE) * piece.start as f32 / total;
-            let span = (1.0 - DECODE_SHARE - SPEAKER_SHARE) * slice.len() as f32 / total;
-            let progress = {
-                let emit = emit.clone();
-                move |f: f32| emit(Event::Progress { fraction: base + span * f })
+            let parts = {
+                let mut judge = |r: Range<usize>| recognizer.language_probs(&samples[r]);
+                let split = |r: Range<usize>| r.start + chunk::split_point(&samples[r.clone()]);
+                language::spans(piece, &opts.languages, &mut judge, &split)?
             };
-            let mut req = Request {
-                samples: slice,
-                offset: piece.start as f64 / SAMPLE_RATE as f64,
-                language: Some(&language),
-                prompt: &prompt,
-                retry: false,
-            };
-            let first = recognizer.transcribe(&req, progress.clone(), cancel.clone())?;
-            let mut piece_words = first.words;
-            if repeat::loop_words(&piece_words) > 0 {
+            for (part, verdict) in parts {
                 check(&cancel)?;
-                req.retry = true;
-                let second = recognizer.transcribe(&req, progress, cancel.clone())?;
-                if repeat::loop_words(&second.words) < repeat::loop_words(&piece_words) {
-                    piece_words = second.words;
+                let slice = &samples[part.clone()];
+                let base = DECODE_SHARE + (1.0 - DECODE_SHARE - SPEAKER_SHARE) * part.start as f32 / total;
+                let span = (1.0 - DECODE_SHARE - SPEAKER_SHARE) * slice.len() as f32 / total;
+                let time = seconds(&part);
+                let language = match verdict {
+                    Verdict::Speech(l) => l,
+                    Verdict::Unrecognized => {
+                        match skipped.last_mut() {
+                            Some(last) if last_was_skipped => last.end = time.end,
+                            _ => skipped.push(time),
+                        }
+                        last_was_skipped = true;
+                        emit(Event::Progress { fraction: base + span });
+                        continue;
+                    }
+                };
+                last_was_skipped = false;
+                *seconds_per_language.entry(language.clone()).or_default() += time.end - time.start;
+                if current_language.as_ref() != Some(&language) {
+                    emit(Event::Language { language: language.clone() });
+                    current_language = Some(language.clone());
                 }
-                piece_words = repeat::collapse(piece_words);
+                let progress = {
+                    let emit = emit.clone();
+                    move |f: f32| emit(Event::Progress { fraction: base + span * f })
+                };
+                let mut req = Request { samples: slice, offset: time.start, language: &language, prompt: &prompt, retry: false };
+                let first = recognizer.transcribe(&req, progress.clone(), cancel.clone())?;
+                let mut piece_words = first.words;
+                if repeat::loop_words(&piece_words) > 0 {
+                    check(&cancel)?;
+                    req.retry = true;
+                    let second = recognizer.transcribe(&req, progress, cancel.clone())?;
+                    if repeat::loop_words(&second.words) < repeat::loop_words(&piece_words) {
+                        piece_words = second.words;
+                    }
+                    piece_words = repeat::collapse(piece_words);
+                }
+                let norm = normalizers
+                    .entry(language.clone())
+                    .or_insert_with(|| load_normalizer(&opts.glossary, &paths.wordlists, &language));
+                let piece_words = norm.normalize_words(piece_words);
+                emit(Event::Words { words: piece_words.clone() });
+                words.extend(piece_words);
+                emit(Event::Progress { fraction: base + span });
             }
-            let norm = normalizer.get_or_insert_with(|| load_normalizer(&opts.glossary, &paths.wordlists, &language));
-            let piece_words = norm.normalize_words(piece_words);
-            emit(Event::Words { words: piece_words.clone() });
-            words.extend(piece_words);
-            emit(Event::Progress { fraction: base + span });
         }
 
         emit(Event::Stage { stage: Stage::FindingSpeakers });
@@ -175,7 +200,13 @@ impl Engine {
             Some(handle) => handle.join().map_err(|_| anyhow!("speaker detection crashed"))??,
         };
         check(&cancel)?;
-        let paragraphs = paragraphs(words, &turns);
+        let language = seconds_per_language
+            .into_iter()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(l, _)| l)
+            .or_else(|| opts.languages.first().cloned())
+            .unwrap_or_else(|| "en".into());
+        let paragraphs = paragraphs(words, &turns, &skipped);
         let speakers = paragraphs.iter().map(|p| p.speaker + 1).max().unwrap_or(0);
         emit(Event::Progress { fraction: 1.0 });
         Ok(Transcript { language, duration, speakers, paragraphs })

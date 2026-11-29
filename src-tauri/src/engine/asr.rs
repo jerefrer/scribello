@@ -23,8 +23,8 @@ pub struct Request<'a> {
     pub samples: &'a [f32],
     /// Offset of `samples` in the whole recording, in seconds.
     pub offset: f64,
-    /// ISO 639-1 code, or `None` to detect.
-    pub language: Option<&'a str>,
+    /// ISO 639-1 code.
+    pub language: &'a str,
     pub prompt: &'a str,
     /// Second attempt after a repetition loop: no prompt influence, sampling.
     pub retry: bool,
@@ -56,34 +56,16 @@ impl Recognizer {
         self.ctx.tokenize(text, 1024).map(|t| t.len()).unwrap_or(usize::MAX)
     }
 
-    /// Language spoken across the recording, judged on up to five 30 s
-    /// windows spread through it, so an opening prayer or chant in another
-    /// language does not decide for the whole talk.
-    pub fn detect_language(&mut self, samples: &[f32], is_speech: impl Fn(&[f32]) -> bool) -> Result<String> {
-        let window = 30 * SAMPLE_RATE as usize;
+    /// Probability of each language Whisper knows, for up to 30 s of audio.
+    pub fn language_probs(&mut self, samples: &[f32]) -> Result<Vec<(String, f32)>> {
         let threads = std::thread::available_parallelism().map(|n| n.get().min(8)).unwrap_or(4);
-        let mut total: Vec<f32> = Vec::new();
-        for i in 0..5 {
-            let start = (samples.len().saturating_sub(window)) * (2 * i + 1) / 10;
-            let slice = &samples[start..(start + window).min(samples.len())];
-            if !is_speech(slice) {
-                continue;
-            }
-            self.state.pcm_to_mel(slice, threads).context("language detection failed")?;
-            let (_, probs) = self.state.lang_detect(0, threads).context("language detection failed")?;
-            if total.is_empty() {
-                total = probs;
-            } else {
-                total.iter_mut().zip(probs).for_each(|(t, p)| *t += p);
-            }
-        }
-        let best = total
-            .iter()
+        self.state.pcm_to_mel(samples, threads).context("language detection failed")?;
+        let (_, probs) = self.state.lang_detect(0, threads).context("language detection failed")?;
+        Ok(probs
+            .into_iter()
             .enumerate()
-            .max_by(|a, b| a.1.total_cmp(b.1))
-            .map(|(i, _)| i as i32)
-            .unwrap_or(0);
-        Ok(whisper_rs::get_lang_str(best).unwrap_or("en").to_string())
+            .filter_map(|(i, p)| whisper_rs::get_lang_str(i as i32).map(|l| (l.to_string(), p)))
+            .collect())
     }
 
     pub fn transcribe(
@@ -97,7 +79,7 @@ impl Recognizer {
         } else {
             FullParams::new(SamplingStrategy::BeamSearch { beam_size: 5, patience: -1.0 })
         };
-        params.set_language(Some(req.language.unwrap_or("auto")));
+        params.set_language(Some(req.language));
         params.set_n_threads(std::thread::available_parallelism().map(|n| n.get().min(8)).unwrap_or(4) as i32);
         params.set_print_progress(false);
         params.set_print_realtime(false);

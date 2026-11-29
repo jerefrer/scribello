@@ -1,15 +1,22 @@
 //! Turn a flat word list and speaker turns into paragraphs.
 
+use std::ops::Range;
+
 use serde::{Deserialize, Serialize};
 
 use super::diarize::Turn;
 use super::types::Word;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Paragraph {
     pub speaker: u32,
     pub start: f64,
     pub words: Vec<Word>,
+    /// Set on a passage left untranscribed (singing, music, a language Whisper
+    /// does not know): where it ends. Such a paragraph has no words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped_until: Option<f64>,
 }
 
 /// A pause this long after a sentence starts a new paragraph.
@@ -87,7 +94,41 @@ fn ends_sentence(text: &str) -> bool {
     text.trim_end_matches(['"', '\'', ')', '»', '”', '’']).ends_with(['.', '?', '!', '…'])
 }
 
-pub fn paragraphs(words: Vec<Word>, turns: &[Turn]) -> Vec<Paragraph> {
+/// Paragraphs of speech, with one paragraph per untranscribed passage
+/// (`skipped`, ascending and clear of the words) in its place.
+pub fn paragraphs(words: Vec<Word>, turns: &[Turn], skipped: &[Range<f64>]) -> Vec<Paragraph> {
+    let mut out: Vec<Paragraph> = Vec::new();
+    let mut words = words.into_iter().peekable();
+    for gap in skipped {
+        let mut before = Vec::new();
+        while let Some(w) = words.next_if(|w| w.start < gap.start) {
+            before.push(w);
+        }
+        out.extend(speech(before, turns));
+        let speaker = main_voice(turns, gap).or(out.last().map(|p| p.speaker)).unwrap_or(0);
+        out.push(Paragraph { speaker, start: gap.start, words: Vec::new(), skipped_until: Some(gap.end) });
+    }
+    out.extend(speech(words.collect(), turns));
+    renumber(&mut out);
+    out
+}
+
+/// The speaker heard longest during `range`.
+fn main_voice(turns: &[Turn], range: &Range<f64>) -> Option<u32> {
+    let mut tally: Vec<(u32, f64)> = Vec::new();
+    for t in turns {
+        let overlap = t.end.min(range.end) - t.start.max(range.start);
+        if overlap > 0.0 {
+            match tally.iter_mut().find(|(s, _)| *s == t.speaker) {
+                Some(e) => e.1 += overlap,
+                None => tally.push((t.speaker, overlap)),
+            }
+        }
+    }
+    tally.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|(s, _)| s)
+}
+
+fn speech(words: Vec<Word>, turns: &[Turn]) -> Vec<Paragraph> {
     let speakers = speakers_for(&words, turns);
     let mut out: Vec<Paragraph> = Vec::new();
     let mut prev: Option<(f64, bool)> = None; // (end time, ended a sentence)
@@ -101,12 +142,11 @@ pub fn paragraphs(words: Vec<Word>, turns: &[Turn]) -> Vec<Paragraph> {
         };
         prev = Some((w.end, ends_sentence(&w.text)));
         if new_paragraph {
-            out.push(Paragraph { speaker, start: w.start, words: vec![w] });
+            out.push(Paragraph { speaker, start: w.start, words: vec![w], skipped_until: None });
         } else {
             out.last_mut().unwrap().words.push(w);
         }
     }
-    renumber(&mut out);
     out
 }
 
@@ -127,6 +167,18 @@ fn renumber(paragraphs: &mut [Paragraph]) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn should_expose_the_end_of_a_skipped_passage_in_camel_case() {
+        // Arrange
+        let p = Paragraph { speaker: 0, start: 1.0, words: Vec::new(), skipped_until: Some(2.0) };
+
+        // Act
+        let json = serde_json::to_value(&p).unwrap();
+
+        // Assert: the interface reads `skippedUntil`.
+        assert_eq!(json["skippedUntil"], 2.0);
+    }
+
     fn word(text: &str, start: f64) -> Word {
         Word { text: text.into(), start, end: start + 0.4, prob: 1.0, heard: None }
     }
@@ -142,7 +194,7 @@ mod tests {
         let turns = vec![turn(0.0, 0.8, 5), turn(0.9, 2.0, 2)];
 
         // Act
-        let ps = paragraphs(words, &turns);
+        let ps = paragraphs(words, &turns, &[]);
 
         // Assert: two paragraphs, speakers renumbered by first appearance.
         assert_eq!(ps.len(), 2);
@@ -169,10 +221,25 @@ mod tests {
         let words = vec![word("One.", 0.0), word("Two", 3.0), word("three", 3.5), word("four", 6.0)];
 
         // Act
-        let ps = paragraphs(words, &[]);
+        let ps = paragraphs(words, &[], &[]);
 
         // Assert: the pause after "One." breaks; the pause after "three" (no full stop) does not.
         assert_eq!(ps.iter().map(|p| p.words.len()).collect::<Vec<_>>(), vec![1, 3]);
+    }
+
+    #[test]
+    fn should_put_an_untranscribed_passage_in_its_own_paragraph() {
+        // Arrange: speech, a chant from 2 to 10 s by speaker 3, speech.
+        let words = vec![word("Let", 0.0), word("us", 0.5), word("chant", 1.0), word("Thank", 10.5), word("you.", 11.0)];
+        let turns = vec![turn(0.0, 1.5, 0), turn(2.0, 10.0, 3), turn(10.3, 12.0, 0)];
+
+        // Act
+        let ps = paragraphs(words, &turns, &[2.0..10.0]);
+
+        // Assert
+        let shape: Vec<_> = ps.iter().map(|p| (p.speaker, p.words.len(), p.skipped_until)).collect();
+        assert_eq!(shape, vec![(0, 3, None), (1, 0, Some(10.0)), (0, 2, None)]);
+        assert_eq!(ps[1].start, 2.0);
     }
 
     #[test]

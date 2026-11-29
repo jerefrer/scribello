@@ -11,10 +11,17 @@ export interface WordAttrs {
   h: string | null; // what Whisper heard, when the glossary corrected it
 }
 
-export function transcriptToDoc(t: Transcript): JSONContent {
+/** `skippedLabel` describes a passage left untranscribed, given its length in seconds. */
+export function transcriptToDoc(t: Transcript, skippedLabel: (seconds: number) => string): JSONContent {
   return {
     type: "doc",
     content: t.paragraphs.map((p) => {
+      if (p.skippedUntil != null) {
+        // One timed "word" spanning the passage, so a click plays it.
+        const attrs: WordAttrs = { s: p.start, e: p.skippedUntil, h: null };
+        const text = skippedLabel(p.skippedUntil - p.start);
+        return { type: "paragraph", attrs: { speaker: p.speaker, skipped: true }, content: [{ type: "text", text, marks: [{ type: "w", attrs }] }] };
+      }
       const content: JSONContent[] = [];
       p.words.forEach((w, i) => {
         if (i > 0) content.push({ type: "text", text: " " });
