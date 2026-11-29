@@ -34,8 +34,16 @@ async fn main() -> anyhow::Result<()> {
     let paths = Paths::new(models_dir, &root.join("resources"));
     let t = Instant::now();
     let transcript = tokio::task::spawn_blocking(move || {
-        Engine::default().run(&audio, &opts, &paths, |e| match e {
-            Event::Words { .. } | Event::Progress { .. } => {}
+        // Progress is printed each time it crosses a whole percent.
+        let last = std::sync::atomic::AtomicU32::new(0);
+        Engine::default().run(&audio, &opts, &paths, move |e| match e {
+            Event::Words { .. } => {}
+            Event::Progress { fraction } => {
+                let pct = (fraction * 100.0) as u32;
+                if pct > last.swap(pct, std::sync::atomic::Ordering::Relaxed) {
+                    eprintln!("[{:?}] {pct}%", Instant::now());
+                }
+            }
             other => eprintln!("[{:?}] {:?}", Instant::now(), other),
         }, Arc::new(AtomicBool::new(false)))
     }).await??;
