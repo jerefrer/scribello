@@ -82,8 +82,8 @@ A teaching with an interpreter, a bilingual interview: most apps pick one
 language for the whole file, and everything said in the other one comes out
 translated or garbled. Scribello listens passage by passage and writes each one
 in the language it was spoken in. Tell it which languages to expect, or let it
-work them out. Passages it cannot write down, such as chanting, are marked
-instead of being filled with invented sentences, and a click still plays them.
+work them out. Music, jingles and chanting are marked instead of being filled
+with invented sentences, and a click still plays them.
 
 ## And everything around it
 
@@ -217,13 +217,16 @@ Scribello stands on the shoulders of
 [whisper.cpp](https://github.com/ggml-org/whisper.cpp),
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with the
 [pyannote](https://github.com/pyannote/pyannote-audio) segmentation and
-[3D-Speaker](https://github.com/modelscope/3D-Speaker) models,
+[3D-Speaker](https://github.com/modelscope/3D-Speaker) models and k2-fsa's
+[Zipformer audio tagging](https://huggingface.co/k2-fsa/sherpa-onnx-zipformer-small-audio-tagging-2024-04-15) model,
 [Tauri](https://tauri.app), [TipTap](https://tiptap.dev) and
 [FrequencyWords](https://github.com/hermitdave/FrequencyWords).
 
 Code under the [MIT licence](LICENSE). The bundled word lists are CC BY-SA 4.0
-(see [`SOURCE.md`](src-tauri/resources/wordlists/SOURCE.md)); models are
-downloaded from their publishers under their own licences (MIT, Apache 2.0).
+(see [`SOURCE.md`](src-tauri/resources/wordlists/SOURCE.md)); the bundled sound
+classifier is Apache 2.0 (see [`SOURCE.md`](src-tauri/resources/sound-tagging/SOURCE.md));
+the speech models are downloaded from their publishers under their own licences
+(MIT, Apache 2.0).
 
 ## Support
 
