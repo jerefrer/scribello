@@ -60,17 +60,39 @@ file:
   | <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>Space</kbd> | <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Space</kbd> | Play / pause |
   | <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>←</kbd> / <kbd>→</kbd> | <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>←</kbd> / <kbd>→</kbd> | Back / forward 3 seconds |
 
-## What it does
+## Your glossary, heard by the recognition itself
 
-- **Drag, drop, done.** Any audio or video file — MP3, M4A, WAV, MP4, MOV and more.
-- **Top-quality recognition, locally.** Whisper large-v3 runs on your own machine, on the graphics chip when there is one. A faster model is one click away.
-- **Speakers told apart.** Paragraphs are labelled by voice. Name a speaker once and it changes everywhere.
-- **Your own glossary, used by the recognition itself.** Add the names, jargon and foreign terms of your field. They are given to the speech model *before* it listens — not just swapped in afterwards — and anything still slightly off is brought to your exact spelling, diacritics included. Every correction is underlined and can be undone in one click.
-- **Edit like a document, listen like a player.** Click any word to hear it again and correct it on the spot ([details above](#fix-it-right-where-you-hear-it)).
-- **Drive the audio from anywhere.** Your keyboard's media keys, or customisable global shortcuts, play, pause and skip while you work in another app.
-- **Export** to Word (.docx), plain text or subtitles (.srt), with or without timestamps and speaker names.
+Speech recognition stumbles on proper names and specialist vocabulary. Give
+Scribello yours and it listens for them. This is not a find-and-replace run
+afterwards: your terms (the ones you use most, as many as the model accepts)
+are handed to the speech model *before* it listens, so it expects them and
+writes them down correctly in the first place. Whatever still comes out
+slightly off is then brought to your exact spelling (`Dvorak` → `Dvořák`),
+diacritics included. Every correction is underlined, and one click puts back
+what it heard. Common words are protected, so the glossary never turns an
+ordinary word into a name.
+
+The glossary starts empty. Add terms one by one, or import a text file with one
+term per line. A Buddhist vocabulary (Sanskrit and Tibetan terms) ships as a
+ready-made example. The approach is measured in [`benchmark/`](benchmark/README.md).
+
+## Two languages, one transcript
+
+A teaching with an interpreter, a bilingual interview: most apps pick one
+language for the whole file, and everything said in the other one comes out
+translated or garbled. Scribello listens passage by passage and writes each one
+in the language it was spoken in. Tell it which languages to expect, or let it
+work them out. Passages it cannot write down, such as chanting, are marked
+instead of being filled with invented sentences, and a click still plays them.
+
+## And everything around it
+
+- **Accurate, even offline.** Whisper large-v3 on your own machine, sped up by the graphics chip. A faster model is one click away.
+- **Dozens of languages**, detected automatically, passage by passage.
+- **Speakers told apart.** Name someone once and it follows them everywhere.
+- **Export anywhere:** Word (.docx), plain text or subtitles (.srt), with or without timestamps and speaker names.
 - **Find anything.** Search every transcript at once, accents and capitals ignored.
-- **Stays up to date by itself.** New versions download quietly in the background.
+- **Always up to date.** New versions install quietly in the background.
 
 <table>
   <tr>
@@ -138,20 +160,6 @@ analytics and no telemetry. It goes online for two things only:
 Neither request contains audio, text or anything about you beyond what any web
 request carries (your IP address, the app's name and version).
 
-## The glossary
-
-Speech recognition stumbles on proper names and specialist vocabulary.
-Scribello's glossary is yours to fill, and it works at two levels. First, it
-shapes the recognition itself: your terms (the ones you use most, as many as
-the model accepts) are given to it as context before it listens, so it expects them and writes them down correctly
-in the first place — this is not a find-and-replace pass. Second, every term
-is used to correct the close misspellings that remain (`Dvorak` → `Dvořák`). Common words
-are protected, so the glossary never turns an ordinary word into a name.
-
-The glossary starts empty. Add terms one by one, or import a text file with one
-term per line. A Buddhist vocabulary (Sanskrit and Tibetan terms) ships as a
-ready-made example. The approach is measured in [`benchmark/`](benchmark/README.md).
-
 ## For developers
 
 Scribello is a [Tauri 2](https://tauri.app) app: a React interface over a Rust
@@ -181,6 +189,8 @@ Run the engine without the interface:
 cd src-tauri
 cargo run --release --example transcribe -- path/to/audio.mp3 [fast] [speakers]
 ```
+
+Set `SCRIBELLO_LANGUAGES=en,fr` to list the languages to expect (default: any).
 
 Models live in the app data folder
 (`~/Library/Application Support/me.frerejeremy.scribello/models` on macOS).
