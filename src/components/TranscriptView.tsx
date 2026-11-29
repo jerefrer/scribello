@@ -14,6 +14,7 @@ import { MOD } from "../lib/shortcuts";
 import { PlayerBar } from "../editor/PlayerBar";
 import { TranscriptEditor, type EditorHandle } from "../editor/TranscriptEditor";
 import { useGlobalShortcuts } from "../editor/useGlobalShortcuts";
+import { useMediaKeys } from "../editor/mediaSession";
 import { usePlayer } from "../editor/usePlayer";
 import { Button, Modal, Popover, ProgressBar } from "./ui";
 
@@ -238,6 +239,7 @@ function EditorView({ meta, data, find, onRelocated }: { meta: Meta; data: Trans
   const settings = info?.settings;
   const player = usePlayer(data.audioExists ? meta.audioPath : null);
   useGlobalShortcuts(player, settings);
+  useMediaKeys(player, settings?.skipSeconds);
   const editorRef = useRef<EditorHandle>(null);
   const [exporting, setExporting] = useState(false);
   const [menu, setMenu] = useState<DOMRect | null>(null);

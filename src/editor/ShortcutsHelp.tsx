@@ -17,6 +17,11 @@ export function ShortcutsHelp({ anchor, settings, onClose }: { anchor: DOMRect; 
     <Popover anchor={new DOMRect(anchor.right - 320, anchor.top, 320, anchor.height)} onClose={onClose} width={320}>
       <div className="px-1 pb-1">
         <Heading>{t("shortcuts.everywhere")}</Heading>
+        <Row label={t("shortcuts.mediaKeys")}>
+          <Kbd>⏮</Kbd>
+          <Kbd>⏯</Kbd>
+          <Kbd>⏭</Kbd>
+        </Row>
         <Row label={t("settings.playPause")}>{accel(settings.shortcutPlayPause)}</Row>
         <Row label={t("player.back", { n })}>{accel(settings.shortcutBack)}</Row>
         <Row label={t("player.forward", { n })}>{accel(settings.shortcutForward)}</Row>
