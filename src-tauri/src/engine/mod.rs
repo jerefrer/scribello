@@ -10,6 +10,7 @@ pub mod language;
 pub mod models;
 pub mod pipeline;
 pub mod repeat;
+pub mod sounds;
 pub mod types;
 
 /// Error message used for user cancellation, so callers can tell it from failures.

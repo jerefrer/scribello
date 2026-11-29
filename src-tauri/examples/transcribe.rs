@@ -31,7 +31,7 @@ async fn main() -> anyhow::Result<()> {
         .lines().filter(|l| !l.is_empty()).map(String::from).collect();
     let languages: Vec<String> = std::env::var("SCRIBELLO_LANGUAGES").map(|l| l.split(',').filter(|c| !c.is_empty()).map(String::from).collect()).unwrap_or_default();
     let opts = Options { languages, speakers, quality, glossary };
-    let paths = Paths { models: models_dir, wordlists: root.join("resources/wordlists") };
+    let paths = Paths::new(models_dir, &root.join("resources"));
     let t = Instant::now();
     let transcript = tokio::task::spawn_blocking(move || {
         Engine::default().run(&audio, &opts, &paths, |e| match e {

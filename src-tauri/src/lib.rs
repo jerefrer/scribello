@@ -237,7 +237,7 @@ pub fn run() {
             let resources = app.path().resource_dir()?.join("resources");
             let store = Arc::new(Store::new(data));
             let example_glossary = std::fs::read_to_string(resources.join("glossaries/buddhism.txt")).unwrap_or_default();
-            let jobs = Jobs::start(app.handle().clone(), store.clone(), resources.join("wordlists"));
+            let jobs = Jobs::start(app.handle().clone(), store.clone(), resources.clone());
             app.manage(AppState { store, jobs, download_cancel: Mutex::new(None), example_glossary });
             Ok(())
         })

@@ -16,6 +16,7 @@ use super::diarize::{diarize, Turn};
 use super::glossary::{build_prompt, dictionary_from_lists, Normalizer};
 use super::language::{self, Verdict};
 use super::models::{self, ModelId, Quality};
+use super::sounds::{self, SpeechMap, Tagger};
 use super::types::Word;
 use super::{chunk, repeat, CANCELLED};
 
@@ -73,6 +74,15 @@ pub enum Event {
 pub struct Paths {
     pub models: PathBuf,
     pub wordlists: PathBuf,
+    /// The sound classifier that finds passages without speech.
+    pub sound_tagging: PathBuf,
+}
+
+impl Paths {
+    /// `resources`: the folder bundled with the app.
+    pub fn new(models: PathBuf, resources: &Path) -> Self {
+        Self { models, wordlists: resources.join("wordlists"), sound_tagging: resources.join("sound-tagging") }
+    }
 }
 
 /// Holds the loaded speech model between transcriptions (loading takes seconds).
@@ -124,6 +134,8 @@ impl Engine {
         });
 
         emit(Event::Stage { stage: Stage::Transcribing });
+        let tagger = Tagger::load(&paths.sound_tagging)?;
+        let mut speech_map = SpeechMap::new(samples.len(), |r: Range<usize>| Ok(tagger.speech(&samples[r])));
         let prompt = build_prompt(&opts.glossary, PROMPT_BUDGET, |t| recognizer.count_tokens(t));
         let mut normalizers: HashMap<String, Normalizer> = HashMap::new();
         let mut words: Vec<Word> = Vec::new();
@@ -139,11 +151,19 @@ impl Engine {
             if loudest_db(&samples[piece.clone()]) < SPEECH_FLOOR_DB {
                 continue;
             }
-            let parts = {
+            // Music and chanting are left out before Whisper hears them: its
+            // language detector cannot tell music from speech.
+            let without_speech = speech_map.without_speech(piece.clone())?;
+            let mut parts = Vec::new();
+            for (range, speech) in sounds::partition(piece, &without_speech) {
+                if !speech {
+                    parts.push((range, Verdict::Unrecognized));
+                    continue;
+                }
                 let mut judge = |r: Range<usize>| recognizer.language_probs(&samples[r]);
                 let split = |r: Range<usize>| r.start + chunk::split_point(&samples[r.clone()]);
-                language::spans(piece, &opts.languages, &mut judge, &split)?
-            };
+                parts.extend(language::spans(range, &opts.languages, &mut judge, &split)?);
+            }
             for (part, verdict) in parts {
                 check(&cancel)?;
                 let slice = &samples[part.clone()];

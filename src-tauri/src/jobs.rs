@@ -43,7 +43,8 @@ pub struct Jobs {
 }
 
 impl Jobs {
-    pub fn start(app: AppHandle, store: Arc<Store>, wordlists: PathBuf) -> Self {
+    /// `resources`: the bundled resource folder (word lists, sound model).
+    pub fn start(app: AppHandle, store: Arc<Store>, resources: PathBuf) -> Self {
         // Jobs left running or queued by a previous session cannot resume.
         if let Ok(list) = store.list() {
             for mut m in list.into_iter().filter(|m| matches!(m.status, Status::Queued | Status::Running)) {
@@ -63,7 +64,7 @@ impl Jobs {
                     for id in rx {
                         let cancel = Arc::new(AtomicBool::new(false));
                         *current.lock().unwrap() = Some((id.clone(), cancel.clone()));
-                        run_one(&mut engine, &app, &store, &wordlists, &id, cancel);
+                        run_one(&mut engine, &app, &store, &resources, &id, cancel);
                         *current.lock().unwrap() = None;
                     }
                 })
@@ -127,7 +128,7 @@ fn run_one(
     engine: &mut Engine,
     app: &AppHandle,
     store: &Store,
-    wordlists: &std::path::Path,
+    resources: &std::path::Path,
     id: &str,
     cancel: Arc<AtomicBool>,
 ) {
@@ -147,7 +148,7 @@ fn run_one(
         quality: meta.options.quality,
         glossary: terms,
     };
-    let paths = Paths { models: store.models_dir(), wordlists: wordlists.to_path_buf() };
+    let paths = Paths::new(store.models_dir(), resources);
     let emitter = app.clone();
     let job_id = id.to_string();
     let result = engine.run(
