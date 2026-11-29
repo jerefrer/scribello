@@ -224,12 +224,25 @@ fn write_file(path: PathBuf, bytes: Vec<u8>) -> CmdResult<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(
+            // ~/Library/Logs/me.frerejeremy.scribello/Scribello.log on macOS:
+            // job stages and timings, what the interface received, errors.
+            tauri_plugin_log::Builder::new()
+                .clear_targets()
+                .target(tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir { file_name: None }))
+                .target(tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout))
+                .level(log::LevelFilter::Info)
+                .max_file_size(2_000_000)
+                .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepOne)
+                .build(),
+        )
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            log::info!("Scribello {} started on {}", app.package_info().version, std::env::consts::OS);
             let data = app.path().app_data_dir()?;
             if let Err(e) = store::migrate_legacy_data(&data) {
                 eprintln!("could not migrate data from the former app folder: {e}");

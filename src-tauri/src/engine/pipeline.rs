@@ -154,6 +154,10 @@ impl Engine {
             // Music and chanting are left out before Whisper hears them: its
             // language detector cannot tell music from speech.
             let without_speech = speech_map.without_speech(piece.clone())?;
+            for gap in &without_speech {
+                let t = seconds(gap);
+                log::info!("no speech from {:.0} s to {:.0} s, left untranscribed", t.start, t.end);
+            }
             let mut parts = Vec::new();
             for (range, speech) in sounds::partition(piece, &without_speech) {
                 if !speech {

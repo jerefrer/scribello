@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
@@ -149,17 +149,30 @@ fn run_one(
         glossary: terms,
     };
     let paths = Paths::new(store.models_dir(), resources);
+    let size_mb = std::fs::metadata(&meta.audio_path).map(|m| m.len() as f64 / 1e6).unwrap_or(0.0);
+    log::info!(
+        "job {id}: start {:?} ({size_mb:.0} MB), languages {:?}, quality {:?}, speakers {:?}, {} glossary terms",
+        meta.audio_path,
+        options.languages,
+        options.quality,
+        options.speakers,
+        options.glossary.len()
+    );
+    let started = Instant::now();
     let emitter = app.clone();
     let job_id = id.to_string();
+    let decile = std::sync::atomic::AtomicU32::new(0);
     let result = engine.run(
         &meta.audio_path,
         &options,
         &paths,
         move |event| {
+            log_event(&job_id, started, &decile, &event);
             emitter.emit("job", JobEvent { id: job_id.clone(), event }).ok();
         },
         cancel,
     );
+    let seconds = started.elapsed().as_secs();
 
     match result {
         Ok(transcript) => {
@@ -167,6 +180,14 @@ fn run_one(
                 meta.status = Status::Failed;
                 meta.error = Some(e.to_string());
             } else {
+                let skipped = transcript.paragraphs.iter().filter(|p| p.skipped_until.is_some()).count();
+                log::info!(
+                    "job {id}: done in {seconds} s for {:.0} s of audio, {} paragraphs ({skipped} untranscribed), {} speakers, mostly {}",
+                    transcript.duration,
+                    transcript.paragraphs.len(),
+                    transcript.speakers,
+                    transcript.language
+                );
                 meta.status = Status::Done;
                 meta.duration = Some(transcript.duration);
                 meta.language = Some(transcript.language.clone());
@@ -176,15 +197,36 @@ fn run_one(
                 }
             }
         }
-        Err(e) if e.to_string() == CANCELLED => meta.status = Status::Cancelled,
+        Err(e) if e.to_string() == CANCELLED => {
+            log::info!("job {id}: cancelled after {seconds} s");
+            meta.status = Status::Cancelled;
+        }
         Err(e) => {
-            log::error!("transcription {id} failed: {e:#}");
+            log::error!("job {id}: failed after {seconds} s: {e:#}");
             meta.status = Status::Failed;
             meta.error = Some(format!("{e:#}"));
         }
     }
     store.save_meta(&meta).ok();
     app.emit("job-status", &meta).ok();
+}
+
+/// One log line per stage, language and duration, and one per 10% of progress;
+/// words are left out.
+fn log_event(id: &str, started: Instant, decile: &std::sync::atomic::AtomicU32, event: &Event) {
+    let t = started.elapsed().as_secs_f32();
+    match event {
+        Event::Stage { stage } => log::info!("job {id}: +{t:.1} s stage {stage:?}"),
+        Event::Duration { seconds } => log::info!("job {id}: +{t:.1} s audio is {seconds:.0} s long"),
+        Event::Language { language } => log::info!("job {id}: +{t:.1} s language {language}"),
+        Event::Progress { fraction } => {
+            let d = (fraction * 10.0) as u32;
+            if d > decile.fetch_max(d, Ordering::Relaxed) {
+                log::info!("job {id}: +{t:.1} s {}%", d * 10);
+            }
+        }
+        Event::Words { .. } => {}
+    }
 }
 
 /// Terms seen most often in past transcripts first, then the user's order.

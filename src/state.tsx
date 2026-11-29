@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, events, type AppInfo, type JobOptions, type Meta, type Quality, type Settings, type Stage, type Word } from "./lib/api";
+import { uiLog } from "./lib/log";
 
 export type View =
   | { kind: "home" }
@@ -71,6 +72,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     refresh();
     const subs = [
       events.onJobStatus((m) => {
+        uiLog.info(`job ${m.id} status ${m.status}`);
         setTranscripts((list) => {
           const i = list.findIndex((x) => x.id === m.id);
           if (i < 0) return [m, ...list];
@@ -87,6 +89,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
       }),
       events.onJob((id, e) => {
+        if (e.kind === "stage") uiLog.info(`job ${id} stage ${e.stage}`);
         setLive((l) => {
           const now = Date.now();
           const cur: LiveJob = l[id] ?? {
