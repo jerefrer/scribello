@@ -59,8 +59,8 @@ quill = f'<path d="{feather}" fill="{CREAM}"/><path d="{nibpath}" fill="{CREAM}"
 svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#d0703b"/>
-      <stop offset="1" stop-color="#9a4320"/>
+      <stop offset="0" stop-color="#4373c2"/>
+      <stop offset="1" stop-color="#203f78"/>
     </linearGradient>
     <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#fff" stop-opacity="0.16"/>

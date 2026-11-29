@@ -106,7 +106,7 @@ function Setup() {
 
   return (
     <div className="fade-in w-full max-w-[540px] rounded-[22px] bg-panel p-9 shadow-[var(--shadow-card)]">
-      <img src={icon} alt="" className="-ml-1 mb-5 h-16 w-16 drop-shadow-[0_6px_14px_rgba(156,69,32,0.25)]" />
+      <img src={icon} alt="" className="-ml-1 mb-5 h-16 w-16 drop-shadow-[0_6px_14px_rgba(35,71,134,0.25)]" />
       {active ? (
         <Downloading />
       ) : (

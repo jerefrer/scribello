@@ -88,3 +88,12 @@
 **Revisit if:** A registry search finds a conflicting mark.
 
 ---
+
+## 2026-11-29 — Accent colour: lapis
+**User decision:** The accent moves from terracotta (#b9562a) to lapis blue (#2e5aa6, hover #234786, tint #e1e8f5), in the app, the website, the README badge and the icon (gradient #4373c2 → #203f78).
+**Alternatives:** Vermilion, deep teal, plum and saffron were mocked up on the same screen.
+**Why:** Terracotta read as brown on the cream paper. Blue ink fits a tool that turns speech into writing; blue is opposite the yellow highlight, so the word being spoken stands out more; and glossary underlines no longer resemble the red error colour. Vermilion was too close to the error red, teal to the second speaker's green, saffron too light for white text and in competition with the highlight.
+**Trade-offs:** The third speaker colour moved from slate blue to clay (#a85a3a) to stay distinct from the accent. Paper and ink stay warm, so the palette mixes a cool accent with warm neutrals on purpose.
+**Revisit if:** The warm/cool mix looks inconsistent in the screenshots or users find the blue too corporate.
+
+---
