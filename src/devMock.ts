@@ -75,7 +75,7 @@ let settings: Settings = {
   quality: "accurate",
   language: null,
   skipSeconds: 3,
-  shortcutPlayPause: "Control+Alt+Space",
+  shortcutPlayPause: "CommandOrControl+Alt+Space",
   shortcutBack: "Control+Alt+Left",
   shortcutForward: "Control+Alt+Right",
   clickToSeek: true,

@@ -159,7 +159,7 @@ function Downloading() {
     const rate = (download.received - start.current.received) / elapsed;
     if (elapsed > 3 && rate > 0) left = t("setup.left", { time: humanDuration(Math.max(60, (total - download.received) / rate)) });
   }
-  const keys = acceleratorLabel(info?.settings.shortcutPlayPause ?? "Control+Alt+Space");
+  const keys = acceleratorLabel(info?.settings.shortcutPlayPause ?? "CommandOrControl+Alt+Space");
 
   return (
     <div>

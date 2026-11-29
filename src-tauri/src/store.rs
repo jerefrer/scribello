@@ -78,7 +78,7 @@ impl Default for Settings {
             quality: Quality::Accurate,
             language: None,
             skip_seconds: 3.0,
-            shortcut_play_pause: "Control+Alt+Space".into(),
+            shortcut_play_pause: "CommandOrControl+Alt+Space".into(),
             shortcut_back: "Control+Alt+Left".into(),
             shortcut_forward: "Control+Alt+Right".into(),
             click_to_seek: true,
