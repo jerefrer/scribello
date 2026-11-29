@@ -19,7 +19,7 @@ jobs:
       matrix:
         include:
           # One universal installer for Apple Silicon and Intel Macs.
-          - platform: macos-14
+          - platform: macos-15
             args: --target universal-apple-darwin --bundles app,dmg
           - platform: windows-latest
             args: --bundles nsis
