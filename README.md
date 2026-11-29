@@ -87,7 +87,7 @@ instead of being filled with invented sentences, and a click still plays them.
 
 ## And everything around it
 
-- **Accurate, even offline.** Whisper large-v3 on your own machine, sped up by the graphics chip. A faster model is one click away.
+- **Top-quality recognition.** Whisper large-v3 runs on your own computer, using its graphics processor when it has one. A faster model is one click away.
 - **Dozens of languages**, detected automatically, passage by passage.
 - **Speakers told apart.** Name someone once and it follows them everywhere.
 - **Export anywhere:** Word (.docx), plain text or subtitles (.srt), with or without timestamps and speaker names.
