@@ -163,12 +163,18 @@ fn run_one(
     let emitter = app.clone();
     let job_id = id.to_string();
     let decile = std::sync::atomic::AtomicU32::new(0);
+    let throttle = Mutex::new(ProgressThrottle::default());
     let result = engine.run(
         &meta.audio_path,
         &options,
         &paths,
         move |event| {
             log_event(&job_id, started, &decile, &event);
+            if let Event::Progress { fraction } = event {
+                if !throttle.lock().map(|mut t| t.pass(fraction)).unwrap_or(true) {
+                    return;
+                }
+            }
             emitter.emit("job", JobEvent { id: job_id.clone(), event }).ok();
         },
         cancel,
@@ -210,6 +216,27 @@ fn run_one(
     }
     store.save_meta(&meta).ok();
     app.emit("job-status", &meta).ok();
+}
+
+/// Lets through one progress event per 0.1%. Reading a file reports every
+/// audio packet: about 300,000 events in a few seconds for a two-hour
+/// recording, which flooded the interface and kept its bar from settling.
+#[derive(Default)]
+struct ProgressThrottle {
+    last: f32,
+}
+
+impl ProgressThrottle {
+    const STEP: f32 = 0.001;
+
+    fn pass(&mut self, fraction: f32) -> bool {
+        let done = fraction >= 1.0 && self.last < 1.0;
+        if done || fraction - self.last >= Self::STEP - 1e-6 {
+            self.last = fraction;
+            return true;
+        }
+        false
+    }
 }
 
 /// One log line per stage, language and duration, and one per 10% of progress;
@@ -259,6 +286,31 @@ fn now_ms() -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn should_pass_one_progress_event_per_tenth_of_a_percent_when_reading_floods_them() {
+        // Arrange: 300,000 packets, as when reading a two-hour recording.
+        let mut throttle = super::ProgressThrottle::default();
+
+        // Act
+        let passed = (1..=300_000).filter(|i| throttle.pass(*i as f32 / 300_000.0 * 0.04)).count();
+
+        // Assert: 4% of the bar in steps of 0.1%.
+        assert_eq!(passed, 40);
+    }
+
+    #[test]
+    fn should_always_pass_the_end_of_a_job() {
+        // Arrange
+        let mut throttle = super::ProgressThrottle::default();
+        throttle.pass(0.9995);
+
+        // Act
+        let end = throttle.pass(1.0);
+
+        // Assert
+        assert!(end);
+    }
+
     use super::*;
 
     #[test]
