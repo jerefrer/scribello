@@ -1,6 +1,6 @@
 [package]
 name = "scribello"
-version = "0.2.0"
+version = "0.2.1"
 description = "Local transcription with word-synced editing"
 authors = ["Jérémy Frère"]
 edition = "2021"
