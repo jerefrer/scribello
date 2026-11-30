@@ -12,6 +12,8 @@ import { FindBar } from "../editor/FindBar";
 import { ShortcutsHelp } from "../editor/ShortcutsHelp";
 import { MOD } from "../lib/shortcuts";
 import { PlayerBar } from "../editor/PlayerBar";
+import { VideoPanel } from "../editor/VideoPanel";
+import { readFlag, writeFlag } from "../lib/storedFlag";
 import { TranscriptEditor, type EditorHandle } from "../editor/TranscriptEditor";
 import { useGlobalShortcuts } from "../editor/useGlobalShortcuts";
 import { useMediaKeys } from "../editor/mediaSession";
@@ -246,6 +248,11 @@ function EditorView({ meta, data, find, onRelocated }: { meta: Meta; data: Trans
   const player = usePlayer(data.audioExists ? meta.audioPath : null);
   useGlobalShortcuts(player, settings);
   useMediaKeys(player, settings?.skipSeconds);
+  const [videoShown, setVideoShown] = useState(() => readFlag("showVideo"));
+  const showVideo = (on: boolean) => {
+    setVideoShown(on);
+    writeFlag("showVideo", on);
+  };
   const editorRef = useRef<EditorHandle>(null);
   const [exporting, setExporting] = useState(false);
   const [menu, setMenu] = useState<DOMRect | null>(null);
@@ -296,7 +303,7 @@ function EditorView({ meta, data, find, onRelocated }: { meta: Meta; data: Trans
   };
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col">
       <TopBar meta={meta} editableTitle>
         <span className="mr-2 text-xs text-muted">{meta.duration ? clock(meta.duration) : ""}</span>
         <button
@@ -350,7 +357,16 @@ function EditorView({ meta, data, find, onRelocated }: { meta: Meta; data: Trans
           />
         </div>
       </div>
-      {data.audioExists && <PlayerBar player={player} settings={settings} fallbackDuration={meta.duration ?? 0} />}
+      {data.audioExists && player.hasVideo && <VideoPanel player={player} open={videoShown} onClose={() => showVideo(false)} />}
+      {data.audioExists && (
+        <PlayerBar
+          player={player}
+          settings={settings}
+          fallbackDuration={meta.duration ?? 0}
+          videoShown={videoShown}
+          onToggleVideo={() => showVideo(!videoShown)}
+        />
+      )}
       <ExportDialog open={exporting} onClose={() => setExporting(false)} build={buildExport} />
       {menu && (
         <Popover anchor={new DOMRect(menu.right - 200, menu.top, 200, menu.height)} onClose={() => setMenu(null)} width={200}>

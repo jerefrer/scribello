@@ -128,6 +128,8 @@ const fr = {
   "player.pause": "Pause",
   "player.back": "Reculer de {n} s",
   "player.forward": "Avancer de {n} s",
+  "player.showVideo": "Afficher la vidéo",
+  "player.hideVideo": "Masquer la vidéo",
   "player.speed": "Vitesse",
   "player.follow": "Suivre la lecture",
 
@@ -334,6 +336,8 @@ const en: Record<Key, string> = {
   "player.pause": "Pause",
   "player.back": "Back {n} s",
   "player.forward": "Forward {n} s",
+  "player.showVideo": "Show the video",
+  "player.hideVideo": "Hide the video",
   "player.speed": "Speed",
   "player.follow": "Follow playback",
 

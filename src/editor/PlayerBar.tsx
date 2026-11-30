@@ -1,4 +1,4 @@
-import { Pause, Play, RotateCcw, RotateCw } from "lucide-react";
+import { Pause, Play, RotateCcw, RotateCw, Video } from "lucide-react";
 import type { Settings } from "../lib/api";
 import { clock } from "../lib/format";
 import { useI18n } from "../lib/i18n";
@@ -12,7 +12,19 @@ function withShortcut(label: string, accelerator: string | undefined) {
   return accelerator ? `${label} (${acceleratorLabel(accelerator)})` : label;
 }
 
-export function PlayerBar({ player, settings, fallbackDuration }: { player: Player; settings?: Settings; fallbackDuration: number }) {
+export function PlayerBar({
+  player,
+  settings,
+  fallbackDuration,
+  videoShown,
+  onToggleVideo,
+}: {
+  player: Player;
+  settings?: Settings;
+  fallbackDuration: number;
+  videoShown: boolean;
+  onToggleVideo: () => void;
+}) {
   const { t, lang } = useI18n();
   const skip = settings?.skipSeconds ?? 3;
   const duration = player.duration || fallbackDuration;
@@ -61,6 +73,17 @@ export function PlayerBar({ player, settings, fallbackDuration }: { player: Play
         />
         <span className="w-14 text-xs tabular-nums text-muted">{clock(duration)}</span>
 
+        {player.hasVideo && (
+          <button
+            onClick={onToggleVideo}
+            title={videoShown ? t("player.hideVideo") : t("player.showVideo")}
+            aria-label={videoShown ? t("player.hideVideo") : t("player.showVideo")}
+            aria-pressed={videoShown}
+            className={`flex h-7 w-8 items-center justify-center rounded-md border ${videoShown ? "border-accent bg-accent-soft text-accent" : "border-line text-ink-soft hover:bg-sunk"}`}
+          >
+            <Video size={15} strokeWidth={1.9} />
+          </button>
+        )}
         <button
           onClick={nextRate}
           title={t("player.speed")}

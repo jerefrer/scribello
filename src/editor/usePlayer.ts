@@ -5,7 +5,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { uiLog } from "../lib/log";
 
 export interface Player {
-  audio: HTMLAudioElement;
+  /** A video element, which plays audio-only files too; shown only when the user asks. */
+  audio: HTMLVideoElement;
+  /** The file has pictures, not just sound. */
+  hasVideo: boolean;
   playing: boolean;
   duration: number;
   rate: number;
@@ -18,21 +21,29 @@ export interface Player {
 }
 
 export function usePlayer(path: string | null): Player {
-  const audioRef = useRef<HTMLAudioElement>(null as unknown as HTMLAudioElement);
-  if (!audioRef.current) audioRef.current = new Audio();
+  const audioRef = useRef<HTMLVideoElement>(null as unknown as HTMLVideoElement);
+  if (!audioRef.current) {
+    audioRef.current = document.createElement("video");
+    audioRef.current.playsInline = true;
+  }
   const audio = audioRef.current;
   const [playing, setPlaying] = useState(false);
   const [duration, setDuration] = useState(0);
+  const [hasVideo, setHasVideo] = useState(false);
   const [time, setTime] = useState(0);
   const [rate, setRateState] = useState(1);
 
   useEffect(() => {
     audio.preload = "auto";
+    setHasVideo(false);
     // media:// serves the file in pieces; asset:// read a long video whole and the player gave up.
     audio.src = path ? convertFileSrc(path, "media") : "";
     const onPlay = () => setPlaying(true);
     const onPause = () => setPlaying(false);
-    const onMeta = () => setDuration(audio.duration || 0);
+    const onMeta = () => {
+      setDuration(audio.duration || 0);
+      setHasVideo(audio.videoWidth > 0);
+    };
     const onTime = () => setTime(audio.currentTime);
     // Media errors are otherwise silent: the play button just does nothing.
     const onError = () => {
@@ -81,5 +92,5 @@ export function usePlayer(path: string | null): Player {
     [audio],
   );
 
-  return { audio, playing, duration, rate, time, toggle, seek, skip, setRate };
+  return { audio, hasVideo, playing, duration, rate, time, toggle, seek, skip, setRate };
 }
