@@ -81,6 +81,7 @@ const fr = {
   "progress.cancel": "Annuler",
   "progress.preview": "Aperçu en direct",
   "progress.language": "Langue détectée : {language}",
+  "progress.languages": "Langues détectées : {language}",
 
   "failed.title": "La transcription n'a pas abouti",
   "failed.interrupted": "Scribello a été fermé pendant la transcription.",
@@ -284,6 +285,7 @@ const en: Record<Key, string> = {
   "progress.cancel": "Cancel",
   "progress.preview": "Live preview",
   "progress.language": "Detected language: {language}",
+  "progress.languages": "Detected languages: {language}",
 
   "failed.title": "The transcription did not finish",
   "failed.interrupted": "Scribello was closed during the transcription.",

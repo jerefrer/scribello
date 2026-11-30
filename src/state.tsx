@@ -11,6 +11,11 @@ export type View =
   | { kind: "glossary" }
   | { kind: "settings" };
 
+/** `list` with `language` added at the end if it is not there yet. */
+export function withLanguage(list: string[], language: string): string[] {
+  return list.includes(language) ? list : [...list, language];
+}
+
 export interface LiveJob {
   stage: Stage;
   fraction: number;
@@ -19,7 +24,8 @@ export interface LiveJob {
   /** When transcription proper began, for the time-left estimate. */
   transcribingSince: number | null;
   fractionAtTranscribing: number;
-  language: string | null;
+  /** Languages detected so far, in order of first appearance. */
+  languages: string[];
 }
 
 export interface Download {
@@ -99,7 +105,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             startedAt: now,
             transcribingSince: null,
             fractionAtTranscribing: 0,
-            language: null,
+            languages: [],
           };
           let next = cur;
           switch (e.kind) {
@@ -114,7 +120,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
               next = { ...cur, fraction: Math.max(cur.fraction, e.fraction) };
               break;
             case "language":
-              next = { ...cur, language: e.language };
+              next = { ...cur, languages: withLanguage(cur.languages, e.language) };
               break;
             case "words":
               next = { ...cur, words: cur.words.concat(e.words).slice(-PREVIEW_WORDS) };

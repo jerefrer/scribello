@@ -111,7 +111,13 @@ function ProgressView({ meta, job }: { meta: Meta; job?: LiveJob }) {
               <ProgressBar value={indeterminate ? null : fraction} className="mt-3 h-2" />
               <div className="mt-2.5 flex justify-between text-[13px] text-muted">
                 <span>{remaining ?? (job?.stage === "transcribing" ? t("progress.estimating") : "")}</span>
-                <span>{job?.language ? t("progress.language", { language: languageName(job.language, lang) }) : ""}</span>
+                <span>
+                  {job && job.languages.length > 0
+                    ? t(job.languages.length > 1 ? "progress.languages" : "progress.language", {
+                        language: job.languages.map((l) => languageName(l, lang)).join(", "),
+                      })
+                    : ""}
+                </span>
               </div>
             </>
           )}
