@@ -11,8 +11,24 @@ use std::time::Instant;
 use scribello_lib::engine::models::{self, Quality, MODELS};
 use scribello_lib::engine::pipeline::{Engine, Event, Options, Paths};
 
+/// Engine log lines (timing, stretches left out) on stderr.
+struct StderrLog;
+
+impl log::Log for StderrLog {
+    fn enabled(&self, m: &log::Metadata) -> bool {
+        m.level() <= log::Level::Info && m.target().starts_with("scribello")
+    }
+    fn log(&self, r: &log::Record) {
+        if self.enabled(r.metadata()) {
+            eprintln!("[{:?}] {}", Instant::now(), r.args());
+        }
+    }
+    fn flush(&self) {}
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    log::set_logger(&StderrLog).map(|()| log::set_max_level(log::LevelFilter::Info)).ok();
     let args: Vec<String> = std::env::args().collect();
     let audio = PathBuf::from(&args[1]);
     let quality = if args.get(2).map(String::as_str) == Some("fast") { Quality::Fast } else { Quality::Accurate };

@@ -111,6 +111,8 @@ impl Engine {
         check(&cancel)?;
 
         emit(Event::Stage { stage: Stage::ReadingAudio });
+        let mut timing = Timing::default();
+        let reading = std::time::Instant::now();
         let samples = {
             let emit = emit.clone();
             let c = cancel.clone();
@@ -120,6 +122,7 @@ impl Engine {
                 move || c.load(Ordering::Relaxed),
             )?
         };
+        timing.reading = reading.elapsed();
         let samples = Arc::new(samples);
         let duration = samples.len() as f64 / SAMPLE_RATE as f64;
         emit(Event::Duration { seconds: duration });
@@ -130,12 +133,23 @@ impl Engine {
             let samples = samples.clone();
             let seg = models::path(&paths.models, ModelId::Segmentation);
             let emb = models::path(&paths.models, ModelId::SpeakerEmbedding);
-            std::thread::spawn(move || diarize(&samples, &seg, &emb, speakers))
+            std::thread::spawn(move || {
+                let t = std::time::Instant::now();
+                let turns = diarize(&samples, &seg, &emb, speakers);
+                log::info!("speakers found in {:.1} s", t.elapsed().as_secs_f32());
+                turns
+            })
         });
 
         emit(Event::Stage { stage: Stage::Transcribing });
         let tagger = Tagger::load(&paths.sound_tagging)?;
-        let mut speech_map = SpeechMap::new(samples.len(), |r: Range<usize>| Ok(tagger.speech(&samples[r])));
+        let tagging = std::cell::Cell::new(std::time::Duration::ZERO);
+        let mut speech_map = SpeechMap::new(samples.len(), |r: Range<usize>| {
+            let t = std::time::Instant::now();
+            let p = tagger.speech(&samples[r]);
+            tagging.set(tagging.get() + t.elapsed());
+            Ok(p)
+        });
         let prompt = build_prompt(&opts.glossary, PROMPT_BUDGET, |t| recognizer.count_tokens(t));
         let mut normalizers: HashMap<String, Normalizer> = HashMap::new();
         let mut words: Vec<Word> = Vec::new();
@@ -164,7 +178,13 @@ impl Engine {
                     parts.push((range, Verdict::Unrecognized));
                     continue;
                 }
-                let mut judge = |r: Range<usize>| recognizer.language_probs(&samples[r]);
+                let mut judge = |r: Range<usize>| {
+                    let t = std::time::Instant::now();
+                    let p = recognizer.language_probs(&samples[r]);
+                    timing.language += t.elapsed();
+                    timing.language_passes += 1;
+                    p
+                };
                 let split = |r: Range<usize>| r.start + chunk::split_point(&samples[r.clone()]);
                 parts.extend(language::spans(range, &opts.languages, &mut judge, &split)?);
             }
@@ -197,12 +217,18 @@ impl Engine {
                     move |f: f32| emit(Event::Progress { fraction: base + span * f })
                 };
                 let mut req = Request { samples: slice, offset: time.start, language: &language, prompt: &prompt, retry: false };
+                let t = std::time::Instant::now();
                 let first = recognizer.transcribe(&req, progress.clone(), cancel.clone())?;
+                timing.decoding += t.elapsed();
+                timing.decodes += 1;
                 let mut piece_words = first.words;
                 if repeat::loop_words(&piece_words) > 0 {
                     check(&cancel)?;
                     req.retry = true;
+                    let t = std::time::Instant::now();
                     let second = recognizer.transcribe(&req, progress, cancel.clone())?;
+                    timing.decoding += t.elapsed();
+                    timing.decodes += 1;
                     if repeat::loop_words(&second.words) < repeat::loop_words(&piece_words) {
                         piece_words = second.words;
                     }
@@ -219,6 +245,8 @@ impl Engine {
         }
 
         emit(Event::Stage { stage: Stage::FindingSpeakers });
+        timing.tagging = tagging.get();
+        let waiting = std::time::Instant::now();
         let turns: Vec<Turn> = match diarization {
             None => Vec::new(),
             Some(handle) => handle.join().map_err(|_| anyhow!("speaker detection crashed"))??,
@@ -233,6 +261,8 @@ impl Engine {
         let paragraphs = paragraphs(words, &turns, &skipped);
         let speakers = paragraphs.iter().map(|p| p.speaker + 1).max().unwrap_or(0);
         emit(Event::Progress { fraction: 1.0 });
+        timing.speakers_wait = waiting.elapsed();
+        log::info!("timing: {timing}");
         Ok(Transcript { language, duration, speakers, paragraphs })
     }
 
@@ -243,6 +273,34 @@ impl Engine {
             self.recognizer = Some((quality, Recognizer::load(&model, quality.dtw())?));
         }
         Ok(&mut self.recognizer.as_mut().unwrap().1)
+    }
+}
+
+/// Where a transcription's time went, logged when it ends.
+#[derive(Default)]
+struct Timing {
+    reading: std::time::Duration,
+    tagging: std::time::Duration,
+    language: std::time::Duration,
+    language_passes: u32,
+    decoding: std::time::Duration,
+    decodes: u32,
+    speakers_wait: std::time::Duration,
+}
+
+impl std::fmt::Display for Timing {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(
+            f,
+            "reading {:.1} s, sound tagging {:.1} s, language {:.1} s ({} passes), decoding {:.1} s ({} runs), waiting for speakers {:.1} s",
+            self.reading.as_secs_f32(),
+            self.tagging.as_secs_f32(),
+            self.language.as_secs_f32(),
+            self.language_passes,
+            self.decoding.as_secs_f32(),
+            self.decodes,
+            self.speakers_wait.as_secs_f32()
+        )
     }
 }
 
