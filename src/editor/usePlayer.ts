@@ -2,6 +2,7 @@
 
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { uiLog } from "../lib/log";
 
 export interface Player {
   audio: HTMLAudioElement;
@@ -27,11 +28,18 @@ export function usePlayer(path: string | null): Player {
 
   useEffect(() => {
     audio.preload = "auto";
-    audio.src = path ? convertFileSrc(path) : "";
+    // media:// serves the file in pieces; asset:// read a long video whole and the player gave up.
+    audio.src = path ? convertFileSrc(path, "media") : "";
     const onPlay = () => setPlaying(true);
     const onPause = () => setPlaying(false);
     const onMeta = () => setDuration(audio.duration || 0);
     const onTime = () => setTime(audio.currentTime);
+    // Media errors are otherwise silent: the play button just does nothing.
+    const onError = () => {
+      if (!audio.getAttribute("src")) return; // the source was cleared on purpose
+      uiLog.error(`audio error ${audio.error?.code ?? "?"} (${audio.error?.message || "no message"}) for ${path}`);
+    };
+    audio.addEventListener("error", onError);
     audio.addEventListener("play", onPlay);
     audio.addEventListener("pause", onPause);
     audio.addEventListener("ended", onPause);
@@ -44,13 +52,14 @@ export function usePlayer(path: string | null): Player {
       audio.removeEventListener("ended", onPause);
       audio.removeEventListener("loadedmetadata", onMeta);
       audio.removeEventListener("timeupdate", onTime);
+      audio.removeEventListener("error", onError);
       audio.removeAttribute("src");
       audio.load();
     };
   }, [audio, path]);
 
   const toggle = useCallback(() => {
-    if (audio.paused) audio.play().catch(() => {});
+    if (audio.paused) audio.play().catch((e: unknown) => uiLog.error(`audio play refused: ${String(e)}`));
     else audio.pause();
   }, [audio]);
 
