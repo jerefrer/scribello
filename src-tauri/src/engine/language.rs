@@ -23,6 +23,10 @@ use super::audio::SAMPLE_RATE;
 const MIN_CONFIDENCE: f32 = 0.4;
 /// From this, a tile overrules the language of its window.
 const CLEAR: f32 = 0.75;
+/// A window this sure of one language is not cut into tiles: each judgement
+/// costs a full Whisper encoder pass, and single-language windows scored
+/// 0.98–0.999 while a window of 20 s English then 10 s French scored 0.87.
+const SURE: f32 = 0.95;
 const MAX_WINDOW_S: usize = 30;
 const MAX_TILE_S: usize = 15;
 
@@ -46,6 +50,15 @@ pub fn decide(probs: &[(String, f32)], allowed: &[String]) -> Verdict {
     } else {
         Verdict::Speech(best.clone())
     }
+}
+
+/// The probability of the likeliest allowed language.
+fn top(probs: &[(String, f32)], allowed: &[String]) -> f32 {
+    probs
+        .iter()
+        .filter(|(l, _)| allowed.is_empty() || allowed.contains(l))
+        .map(|(_, p)| *p)
+        .fold(0.0, f32::max)
 }
 
 fn clear_language(probs: &[(String, f32)], allowed: &[String]) -> Option<String> {
@@ -98,10 +111,17 @@ pub fn spans(
     cut(range, MAX_WINDOW_S, split, &mut windows);
     let mut out = Vec::new();
     for window in windows {
-        let Verdict::Speech(language) = decide(&judge(window.clone())?, allowed) else {
+        let probs = judge(window.clone())?;
+        let Verdict::Speech(language) = decide(&probs, allowed) else {
             out.push((window, Verdict::Unrecognized));
             continue;
         };
+        // Tiles only tell expected languages apart: with one, or with a
+        // window already sure of its language, there is nothing to settle.
+        if allowed.len() == 1 || top(&probs, allowed) >= SURE {
+            out.push((window, Verdict::Speech(language)));
+            continue;
+        }
         let mut tiles = Vec::new();
         cut(window, MAX_TILE_S, split, &mut tiles);
         for tile in tiles {
@@ -277,6 +297,41 @@ mod tests {
 
         // Assert
         assert_eq!(out, vec![(0..150 * S, speech("en"))]);
+    }
+
+    #[test]
+    fn should_not_cut_a_window_into_tiles_when_its_language_is_clear() {
+        // Arrange: one language from start to end; the fake scores it 0.95.
+        let mut calls = 0;
+        let mut judge = judge_from(&[(60, "en")]);
+        let mut counting = |r: Range<usize>| {
+            calls += 1;
+            judge(r)
+        };
+
+        // Act
+        spans(0..60 * S, &langs(&["en", "fr"]), &mut counting, &halves).unwrap();
+
+        // Assert: one judgement per 30 s window, none per tile.
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn should_judge_whole_windows_only_when_one_language_is_expected() {
+        // Arrange: English throughout, scored 0.855, below the bar that
+        // spares a window its tiles, so only the single-language rule can.
+        let mut calls = 0;
+        let mut judge = judge_from(&[(60, "en")]);
+        let mut counting = |r: Range<usize>| {
+            calls += 1;
+            judge(r).map(|v| v.into_iter().map(|(l, p)| (l, p * 0.9)).collect())
+        };
+
+        // Act
+        let out = spans(0..60 * S, &langs(&["en"]), &mut counting, &halves).unwrap();
+
+        // Assert: two windows, no tiles, and the language kept.
+        assert_eq!((calls, out), (2, vec![(0..60 * S, speech("en"))]));
     }
 
     #[test]
