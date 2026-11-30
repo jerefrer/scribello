@@ -1,6 +1,7 @@
 mod activity;
 pub mod engine;
 mod jobs;
+mod media;
 mod search;
 mod store;
 
@@ -237,6 +238,12 @@ pub fn run() {
                 .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepOne)
                 .build(),
         )
+        // Recordings for the player, served in pieces (see media.rs).
+        .register_asynchronous_uri_scheme_protocol("media", |_ctx, request, responder| {
+            let path = media::path_from_uri(request.uri().path());
+            let range = request.headers().get("range").and_then(|v| v.to_str().ok()).map(String::from);
+            std::thread::spawn(move || responder.respond(media::serve(&path, range.as_deref())));
+        })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())

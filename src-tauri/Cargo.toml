@@ -38,6 +38,7 @@ uuid = { version = "1", features = ["v4"] }
 bzip2 = "0.5"
 tar = "0.4"
 log = "0.4"
+percent-encoding = "2"
 sys-locale = "0.3"
 tauri-plugin-log = "2"
 
