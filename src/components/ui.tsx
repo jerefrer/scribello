@@ -133,15 +133,17 @@ export function Toggle({ checked, onChange, label, hint }: { checked: boolean; o
 
 /** A null value shows an indeterminate bar, for steps that report no progress. */
 export function ProgressBar({ value, className = "" }: { value: number | null; className?: string }) {
+  // Distinct keys: without them React reuses the moving third-width segment
+  // for the real bar, which then slides from 33% down to its value.
   if (value === null) {
     return (
-      <div className={`relative h-1.5 overflow-hidden rounded-full bg-sunk ${className}`}>
+      <div key="indeterminate" className={`relative h-1.5 overflow-hidden rounded-full bg-sunk ${className}`}>
         <div className="indeterminate absolute inset-y-0 w-1/3 rounded-full bg-accent" />
       </div>
     );
   }
   return (
-    <div className={`h-1.5 overflow-hidden rounded-full bg-sunk ${className}`}>
+    <div key="determinate" className={`h-1.5 overflow-hidden rounded-full bg-sunk ${className}`}>
       <div
         className="h-full rounded-full bg-accent transition-[width] duration-500 ease-out"
         style={{ width: `${Math.max(0, Math.min(1, value)) * 100}%` }}
