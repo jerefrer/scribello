@@ -275,6 +275,13 @@ pub fn run() {
             write_file,
             initial_files,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.jobs.shutdown();
+                }
+            }
+        });
 }

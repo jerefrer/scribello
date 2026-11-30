@@ -40,6 +40,10 @@ pub struct Jobs {
     app: AppHandle,
     queue: Sender<String>,
     current: Arc<Mutex<Option<(String, Arc<AtomicBool>)>>>,
+    /// Holds the loaded Whisper model; emptied before the app exits.
+    engine: Arc<Mutex<Engine>>,
+    /// Set on exit: queued jobs are skipped instead of reloading the model.
+    stopping: Arc<AtomicBool>,
 }
 
 impl Jobs {
@@ -55,22 +59,29 @@ impl Jobs {
         }
         let (tx, rx) = channel::<String>();
         let current: Arc<Mutex<Option<(String, Arc<AtomicBool>)>>> = Arc::default();
+        let engine: Arc<Mutex<Engine>> = Arc::default();
+        let stopping = Arc::new(AtomicBool::new(false));
         {
             let (store, app, current) = (store.clone(), app.clone(), current.clone());
+            let (engine, stopping) = (engine.clone(), stopping.clone());
             std::thread::Builder::new()
                 .name("transcription".into())
                 .spawn(move || {
-                    let mut engine = Engine::default();
                     for id in rx {
+                        if stopping.load(Ordering::Relaxed) {
+                            continue;
+                        }
                         let cancel = Arc::new(AtomicBool::new(false));
                         *current.lock().unwrap() = Some((id.clone(), cancel.clone()));
+                        let Ok(mut engine) = engine.lock() else { break };
                         run_one(&mut engine, &app, &store, &resources, &id, cancel);
+                        drop(engine);
                         *current.lock().unwrap() = None;
                     }
                 })
                 .expect("cannot start the transcription thread");
         }
-        Self { store, app, queue: tx, current }
+        Self { store, app, queue: tx, current, engine, stopping }
     }
 
     pub fn submit(&self, audio_path: PathBuf, options: JobOptions) -> Result<Meta> {
@@ -104,6 +115,23 @@ impl Jobs {
         self.queue.send(meta.id.clone())?;
         self.app.emit("job-status", &meta).ok();
         Ok(meta)
+    }
+
+    /// Called as the app exits: cancels the running job, skips queued ones,
+    /// and frees the Whisper model. whisper.cpp aborts the process at exit
+    /// ("you haven't deallocated all Metal resources") if the model is still
+    /// loaded on the GPU, so macOS reported a crash on every quit after a
+    /// transcription.
+    pub fn shutdown(&self) {
+        self.stopping.store(true, Ordering::Relaxed);
+        if let Some((_, flag)) = self.current.lock().unwrap().as_ref() {
+            flag.store(true, Ordering::Relaxed);
+        }
+        // Waits for a cancelled job to return, which takes at most a moment.
+        if let Ok(mut engine) = self.engine.lock() {
+            *engine = Engine::default();
+            log::info!("speech model released before exit");
+        }
     }
 
     pub fn cancel(&self, id: &str) -> Result<()> {
