@@ -53,6 +53,8 @@ export interface Meta {
 export interface Settings {
   quality: Quality;
   languages: string[];
+  /** People speaking, as last chosen; null estimates it. */
+  speakers: number | null;
   skipSeconds: number;
   shortcutPlayPause: string;
   shortcutBack: string;

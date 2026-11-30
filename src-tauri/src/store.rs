@@ -64,6 +64,8 @@ pub struct Settings {
     /// Languages spoken in the recordings; empty means any.
     #[serde(alias = "language", deserialize_with = "one_or_many")]
     pub languages: Vec<String>,
+    /// People speaking, as last chosen for a transcription; `None` estimates it.
+    pub speakers: Option<u32>,
     pub skip_seconds: f64,
     pub shortcut_play_pause: String,
     pub shortcut_back: String,
@@ -79,6 +81,7 @@ impl Default for Settings {
         Self {
             quality: Quality::Accurate,
             languages: Vec::new(),
+            speakers: None,
             skip_seconds: 3.0,
             shortcut_play_pause: "CommandOrControl+Alt+Space".into(),
             shortcut_back: "Control+Alt+Left".into(),
@@ -225,6 +228,20 @@ mod tests {
         // Assert
         assert!(s.auto_update);
         assert_eq!(s.skip_seconds, 5.0);
+    }
+
+    #[test]
+    fn should_remember_the_number_of_speakers_and_default_to_automatic() {
+        // Arrange
+        let before = r#"{"quality":"fast"}"#;
+        let chosen = r#"{"speakers":2}"#;
+
+        // Act
+        let before: Settings = serde_json::from_str(before).unwrap();
+        let chosen: Settings = serde_json::from_str(chosen).unwrap();
+
+        // Assert
+        assert_eq!((before.speakers, chosen.speakers), (None, Some(2)));
     }
 
     #[test]

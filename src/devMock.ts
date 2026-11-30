@@ -79,6 +79,7 @@ const transcripts: Meta[] = [
 let settings: Settings = {
   quality: "accurate",
   languages: [],
+  speakers: null,
   skipSeconds: 3,
   shortcutPlayPause: "CommandOrControl+Alt+Space",
   shortcutBack: "Control+Alt+Left",

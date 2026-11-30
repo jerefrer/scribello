@@ -11,7 +11,7 @@ import { Button, Field, Modal, ProgressBar, Segmented, Toggle } from "./ui";
 type SpeakerChoice = "auto" | "1" | "2" | "3" | "4" | "5";
 
 export function NewTranscriptionDialog() {
-  const { pendingFiles, setPendingFiles, info, submit, startDownload, download } = useApp();
+  const { pendingFiles, setPendingFiles, info, submit, startDownload, download, saveSettings } = useApp();
   const { t, lang } = useI18n();
   const [languages, setLanguages] = useState<string[]>([]);
   const [speakers, setSpeakers] = useState<SpeakerChoice>("auto");
@@ -24,6 +24,7 @@ export function NewTranscriptionDialog() {
   useEffect(() => {
     if (!pendingFiles || !info) return;
     setLanguages(info.settings.languages);
+    setSpeakers(info.settings.speakers ? (String(info.settings.speakers) as SpeakerChoice) : "auto");
     setQuality(info.settings.quality);
     setBusy(false);
   }, [pendingFiles, info]);
@@ -38,12 +39,10 @@ export function NewTranscriptionDialog() {
       setBusy(false);
       return;
     }
-    await submit(pendingFiles, {
-      languages,
-      speakers: speakers === "auto" ? null : Number(speakers),
-      quality,
-      useGlossary,
-    });
+    const speakerCount = speakers === "auto" ? null : Number(speakers);
+    await submit(pendingFiles, { languages, speakers: speakerCount, quality, useGlossary });
+    // The next recording is often of the same kind: offer the same count.
+    if (speakerCount !== info.settings.speakers) await saveSettings({ ...info.settings, speakers: speakerCount });
     setBusy(false);
     setPendingFiles(null);
   };
@@ -67,7 +66,7 @@ export function NewTranscriptionDialog() {
           <Field label={t("new.language")} hint={t("new.languageHint")}>
             <LanguagePicker value={languages} onChange={setLanguages} />
           </Field>
-          <Field label={t("new.speakers")}>
+          <Field label={t("new.speakers")} hint={t("new.speakersHint")}>
             <Segmented<SpeakerChoice>
               value={speakers}
               onChange={setSpeakers}
@@ -111,6 +110,10 @@ export function NewTranscriptionDialog() {
             </div>
           )}
         </div>
+
+        {languages.length === 0 && speakers === "auto" && !busy && (
+          <p className="mt-6 rounded-lg bg-accent-soft px-3.5 py-2.5 text-[13px] leading-relaxed text-accent-strong">{t("new.nudge")}</p>
+        )}
 
         {busy && download?.active && (
           <div className="mt-6">
