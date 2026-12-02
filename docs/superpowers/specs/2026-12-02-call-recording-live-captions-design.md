@@ -68,7 +68,7 @@ click away when he presses Stop.
 
 - Scribello is a Tauri 2 app (Rust engine, React/TS interface), MIT licensed,
   free, shipped as one universal macOS installer plus Windows and Linux
-  installers. Its minimum macOS is 12.0; call capture needs **macOS 14.4+**
+  installers. Its minimum macOS is 12.0; call capture needs **macOS 14.6+**
   (Core Audio process taps). On older macOS the "Record a call" entry is shown
   disabled with a one-line reason; file transcription is unchanged.
 - whisper.cpp through whisper-rs 0.16, Metal on macOS, Vulkan elsewhere.
@@ -85,7 +85,7 @@ click away when he presses Stop.
 ## Approaches considered
 
 1. **Chosen — Core Audio process taps + Whisper on short chunks.**
-   - On macOS, capture via Core Audio taps (14.4+), which ask only for the
+   - On macOS, capture via Core Audio taps (14.6+, the floor of cpal's loopback), which ask only for the
      "audio recording" permission. On Windows, use WASAPI loopback.
    - Microphone through the regular input APIs.
    - Live captions: detect pauses, then send each chunk to the
