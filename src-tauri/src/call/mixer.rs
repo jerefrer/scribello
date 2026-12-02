@@ -116,6 +116,16 @@ mod tests {
     }
 
     #[test]
+    fn mixer_leaves_sums_below_the_threshold_unchanged() {
+        let mut mixer = Mixer::new(true);
+        mixer.push(&audio(Stream::Call, 0.5, 160));
+        mixer.push(&audio(Stream::Mic, 0.35, 160));
+        let out = mixer.take_ready();
+        assert_eq!(out.len(), 160);
+        assert!(out.iter().all(|s| *s == 0.5 + 0.35));
+    }
+
+    #[test]
     fn mixer_ignores_error_frames() {
         let mut mixer = Mixer::new(false);
         mixer.push(&Frame::Error("boom".into()));

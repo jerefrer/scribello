@@ -111,10 +111,15 @@ mod tests {
     fn wav_is_readable_after_drop_without_finish() {
         let path = temp_wav("crash");
         let mut writer = WavWriter::create(&path).unwrap();
-        writer.write(&tone(5)).unwrap();
+        // 0.1 s chunks, as the session writes, so the 2 s refresh boundary
+        // decides what survives: 4 s are on disk, the last second is not.
+        for chunk in tone(5).chunks(SAMPLE_RATE as usize / 10) {
+            writer.write(chunk).unwrap();
+        }
         drop(writer);
         let samples = load_mono_16k(&path, |_| {}, || false).unwrap();
         std::fs::remove_file(&path).unwrap();
-        assert!(samples.len() >= 4 * SAMPLE_RATE as usize, "decoded {} samples", samples.len());
+        let rate = SAMPLE_RATE as usize;
+        assert!(samples.len() >= 4 * rate && samples.len() < 5 * rate, "decoded {} samples", samples.len());
     }
 }
