@@ -2,6 +2,8 @@
 //! optionally, the user's microphone.
 
 pub mod capture;
+mod mixer;
+mod wav;
 
 use serde::Serialize;
 
