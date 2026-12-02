@@ -3,10 +3,10 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
@@ -35,6 +35,8 @@ struct JobEvent {
     event: Event,
 }
 
+/// Cheap to clone: every clone drives the same queue and worker.
+#[derive(Clone)]
 pub struct Jobs {
     store: Arc<Store>,
     app: AppHandle,
@@ -44,6 +46,41 @@ pub struct Jobs {
     engine: Arc<Mutex<Engine>>,
     /// Set on exit: queued jobs are skipped instead of reloading the model.
     stopping: Arc<AtomicBool>,
+    /// Held while a call is recorded, so the GPU stays free for it.
+    gate: Arc<Gate>,
+}
+
+/// Lets the worker take its next job only while not held.
+#[derive(Default)]
+pub(crate) struct Gate {
+    held: Mutex<bool>,
+    released: Condvar,
+}
+
+impl Gate {
+    /// Blocks while the gate is held.
+    pub(crate) fn wait(&self) {
+        let Ok(mut held) = self.held.lock() else { return };
+        while *held {
+            match self.released.wait(held) {
+                Ok(h) => held = h,
+                Err(_) => return,
+            }
+        }
+    }
+
+    pub(crate) fn hold(&self) {
+        if let Ok(mut held) = self.held.lock() {
+            *held = true;
+        }
+    }
+
+    pub(crate) fn release(&self) {
+        if let Ok(mut held) = self.held.lock() {
+            *held = false;
+        }
+        self.released.notify_all();
+    }
 }
 
 impl Jobs {
@@ -61,13 +98,15 @@ impl Jobs {
         let current: Arc<Mutex<Option<(String, Arc<AtomicBool>)>>> = Arc::default();
         let engine: Arc<Mutex<Engine>> = Arc::default();
         let stopping = Arc::new(AtomicBool::new(false));
+        let gate: Arc<Gate> = Arc::default();
         {
             let (store, app, current) = (store.clone(), app.clone(), current.clone());
-            let (engine, stopping) = (engine.clone(), stopping.clone());
+            let (engine, stopping, gate) = (engine.clone(), stopping.clone(), gate.clone());
             std::thread::Builder::new()
                 .name("transcription".into())
                 .spawn(move || {
                     for id in rx {
+                        gate.wait();
                         if stopping.load(Ordering::Relaxed) {
                             continue;
                         }
@@ -81,7 +120,7 @@ impl Jobs {
                 })
                 .expect("cannot start the transcription thread");
         }
-        Self { store, app, queue: tx, current, engine, stopping }
+        Self { store, app, queue: tx, current, engine, stopping, gate }
     }
 
     pub fn submit(&self, audio_path: PathBuf, options: JobOptions) -> Result<Meta> {
@@ -125,6 +164,8 @@ impl Jobs {
     /// transcription.
     pub fn shutdown(&self) {
         self.stopping.store(true, Ordering::Relaxed);
+        // A worker waiting on a held queue would otherwise never see `stopping`.
+        self.gate.release();
         if let Some((_, flag)) = self.current.lock().unwrap().as_ref() {
             flag.store(true, Ordering::Relaxed);
         }
@@ -132,6 +173,53 @@ impl Jobs {
         if let Ok(mut engine) = self.engine.lock() {
             *engine = Engine::default();
             log::info!("speech model released before exit");
+        }
+    }
+
+    /// Queued jobs wait until [`Jobs::release`]; a running job is not affected.
+    pub fn hold(&self) {
+        self.gate.hold();
+    }
+
+    pub fn release(&self) {
+        self.gate.release();
+    }
+
+    /// Cancels the running job and puts it back at the end of the queue.
+    /// Returns its id, or `None` when nothing was running or the job ended
+    /// on its own before the cancellation reached it.
+    pub fn requeue_current(&self) -> Result<Option<String>> {
+        let running = self.current.lock().map_err(|_| anyhow!("the queue state is poisoned"))?.clone();
+        let Some((id, flag)) = running else { return Ok(None) };
+        flag.store(true, Ordering::Relaxed);
+        // The worker clears `current` once the job has returned and saved its
+        // status; cancelling takes at most a moment.
+        loop {
+            let still = self.current.lock().map_err(|_| anyhow!("the queue state is poisoned"))?;
+            if !matches!(still.as_ref(), Some((_, f)) if Arc::ptr_eq(f, &flag)) {
+                break;
+            }
+            drop(still);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let mut meta = self.store.meta(&id)?;
+        if meta.status != Status::Cancelled {
+            return Ok(None);
+        }
+        meta.status = Status::Queued;
+        meta.error = None;
+        self.store.save_meta(&meta)?;
+        self.queue.send(id.clone())?;
+        self.app.emit("job-status", &meta).ok();
+        log::info!("job {id}: put back in the queue for a call");
+        Ok(Some(id))
+    }
+
+    /// Frees the Whisper model the worker keeps loaded between jobs.
+    pub fn unload_engine(&self) {
+        if let Ok(mut engine) = self.engine.lock() {
+            *engine = Engine::default();
+            log::info!("speech model released for a call");
         }
     }
 
@@ -341,6 +429,37 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn held_queue_does_not_start_next_job() {
+        // Arrange
+        let gate = Arc::new(Gate::default());
+        gate.hold();
+        let (passed_tx, passed_rx) = std::sync::mpsc::channel();
+        let worker = gate.clone();
+        std::thread::spawn(move || {
+            worker.wait();
+            passed_tx.send(()).ok();
+        });
+
+        // Act
+        let while_held = passed_rx.recv_timeout(std::time::Duration::from_millis(200));
+        gate.release();
+        let after_release = passed_rx.recv_timeout(std::time::Duration::from_millis(200));
+
+        // Assert
+        assert!(while_held.is_err(), "the worker went on while the queue was held");
+        assert!(after_release.is_ok(), "the worker stayed blocked after release");
+    }
+
+    #[test]
+    fn should_not_block_when_the_queue_is_not_held() {
+        // Arrange
+        let gate = Gate::default();
+
+        // Act + Assert: returns at once instead of hanging the test
+        gate.wait();
+    }
 
     #[test]
     fn should_put_frequent_terms_first_and_keep_list_order_otherwise() {

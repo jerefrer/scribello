@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use call::capture::MicInfo;
+use call::session::{CallOptions, CallSession};
 use engine::models::{self, ModelId, Quality};
 use jobs::{JobOptions, Jobs};
 use store::{Glossary, Meta, Settings, Store};
@@ -22,6 +24,8 @@ pub struct AppState {
     store: Arc<Store>,
     jobs: Jobs,
     download_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    /// The call being recorded, if any.
+    call: Mutex<Option<CallSession>>,
     /// A sample glossary (Buddhist vocabulary) the user can load to see how it works.
     example_glossary: String,
 }
@@ -174,6 +178,41 @@ fn set_settings(state: State<AppState>, settings: Settings) -> CmdResult<()> {
     state.store.save_settings(&settings).map_err(err)
 }
 
+#[tauri::command]
+fn call_support() -> call::Support {
+    call::support()
+}
+
+#[tauri::command]
+fn call_microphones() -> CmdResult<Vec<MicInfo>> {
+    call::capture::microphones().map_err(err)
+}
+
+/// Async so waiting for a cancelled transcription stays off the main thread.
+#[tauri::command]
+async fn start_call(app: AppHandle, state: State<'_, AppState>, options: CallOptions) -> CmdResult<Meta> {
+    let mut call = state.call.lock().map_err(err)?;
+    if call.is_some() {
+        return Err("A call is already being recorded.".into());
+    }
+    let (session, meta) = CallSession::start(&app, &state.store, &state.jobs, options).map_err(|e| format!("{e:#}"))?;
+    *call = Some(session);
+    Ok(meta)
+}
+
+#[tauri::command]
+async fn stop_call(state: State<'_, AppState>) -> CmdResult<Meta> {
+    let session = state.call.lock().map_err(err)?.take().ok_or("No call is being recorded.")?;
+    session.stop().map_err(|e| format!("{e:#}"))
+}
+
+/// "Save the audio as…": a copy, the entry keeps its own.
+#[tauri::command]
+fn save_call_audio(state: State<AppState>, id: String, to: PathBuf) -> CmdResult<()> {
+    let meta = state.store.meta(&id).map_err(err)?;
+    std::fs::copy(&meta.audio_path, to).map(|_| ()).map_err(err)
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DownloadProgress {
@@ -264,8 +303,9 @@ pub fn run() {
             let resources = app.path().resource_dir()?.join("resources");
             let store = Arc::new(Store::new(data));
             let example_glossary = std::fs::read_to_string(resources.join("glossaries/buddhism.txt")).unwrap_or_default();
+            call::session::recover_interrupted(&store);
             let jobs = Jobs::start(app.handle().clone(), store.clone(), resources.clone());
-            app.manage(AppState { store, jobs, download_cancel: Mutex::new(None), example_glossary });
+            app.manage(AppState { store, jobs, download_cancel: Mutex::new(None), call: Mutex::new(None), example_glossary });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -288,12 +328,24 @@ pub fn run() {
             cancel_download,
             write_file,
             initial_files,
+            call_support,
+            call_microphones,
+            start_call,
+            stop_call,
+            save_call_audio,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 if let Some(state) = app.try_state::<AppState>() {
+                    // Finishes call.wav before the queue and the model go.
+                    let session = state.call.lock().ok().and_then(|mut c| c.take());
+                    if let Some(session) = session {
+                        if let Err(e) = session.stop() {
+                            log::error!("could not stop the call at exit: {e:#}");
+                        }
+                    }
                     state.jobs.shutdown();
                 }
             }

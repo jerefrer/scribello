@@ -52,6 +52,15 @@ impl Mixer {
         }
         out
     }
+
+    /// Everything still queued, at the end of a recording: the shorter side
+    /// counts as silence, so the tail of the longer one is kept.
+    pub fn drain(&mut self) -> Vec<f32> {
+        let n = self.call.len().max(self.mic.len());
+        (0..n)
+            .map(|_| soft_limit(self.call.pop_front().unwrap_or(0.0) + self.mic.pop_front().unwrap_or(0.0)))
+            .collect()
+    }
 }
 
 fn soft_limit(x: f32) -> f32 {
@@ -123,6 +132,25 @@ mod tests {
         let out = mixer.take_ready();
         assert_eq!(out.len(), 160);
         assert!(out.iter().all(|s| *s == 0.5 + 0.35));
+    }
+
+    #[test]
+    fn drain_zero_fills_the_shorter_side_so_the_tail_is_kept() {
+        let mut mixer = Mixer::new(true);
+        mixer.push(&audio(Stream::Call, 0.2, 4_000));
+        mixer.push(&audio(Stream::Mic, 0.1, 1_000));
+        assert_eq!(mixer.take_ready().len(), 1_000);
+        let out = mixer.drain();
+        assert_eq!(out.len(), 3_000);
+        assert!(out.iter().all(|s| (s - 0.2).abs() < 1e-6));
+        assert!(mixer.drain().is_empty());
+    }
+
+    #[test]
+    fn drain_returns_the_call_rest_without_mic() {
+        let mut mixer = Mixer::new(false);
+        mixer.push(&audio(Stream::Call, 0.1, 160));
+        assert_eq!(mixer.drain(), vec![0.1; 160]);
     }
 
     #[test]

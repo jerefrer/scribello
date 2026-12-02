@@ -119,6 +119,26 @@ export interface SearchHit {
   after: string;
 }
 
+/** Whether this machine can record a call. */
+export type Support = { kind: "ready" } | { kind: "unsupported"; reason: string };
+
+export interface MicInfo {
+  id: string;
+  name: string;
+  isDefault: boolean;
+}
+
+/** What the "record a call" sheet sends. */
+export interface CallOptions {
+  recordMic: boolean;
+  /** Null uses the default microphone. */
+  micId: string | null;
+  captions: boolean;
+  /** Language spoken in the call; null detects it. */
+  language: string | null;
+  translateTo: string | null;
+}
+
 export type Stage = "loadingModel" | "readingAudio" | "transcribing" | "findingSpeakers";
 
 export type JobEvent =
@@ -154,6 +174,14 @@ export const api = {
   initialFiles: () => invoke<string[]>("initial_files"),
   writeFile: (path: string, bytes: Uint8Array) =>
     invoke<void>("write_file", { path, bytes: Array.from(bytes) }),
+  callSupport: () => invoke<Support>("call_support"),
+  callMicrophones: () => invoke<MicInfo[]>("call_microphones"),
+  /** Creates the entry, with status "recording". */
+  startCall: (options: CallOptions) => invoke<Meta>("start_call", { options }),
+  /** Finishes the recording; the entry becomes "done" (recorded, not yet transcribed). */
+  stopCall: () => invoke<Meta>("stop_call"),
+  /** Copies a call's audio to `to`; the entry keeps its own. */
+  saveCallAudio: (id: string, to: string) => invoke<void>("save_call_audio", { id, to }),
 };
 
 export const events = {
@@ -163,6 +191,9 @@ export const events = {
     listen<Meta>("job-status", (e) => cb(e.payload)),
   onDownload: (cb: (p: { received: number; total: number }) => void): Promise<UnlistenFn> =>
     listen<{ received: number; total: number }>("download", (e) => cb(e.payload)),
+  /** Each second while a call is recorded: seconds since it started. */
+  onCallTick: (cb: (id: string, elapsed: number) => void): Promise<UnlistenFn> =>
+    listen<{ id: string; elapsed: number }>("call-tick", (e) => cb(e.payload.id, e.payload.elapsed)),
 };
 
 export const AUDIO_EXTENSIONS = [

@@ -3,6 +3,7 @@
 
 pub mod capture;
 mod mixer;
+pub mod session;
 mod wav;
 
 use serde::Serialize;
