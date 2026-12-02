@@ -115,3 +115,12 @@
 **Revisit if:** Real recordings show speech marked as untranscribed, or short stingers produce text often enough to matter.
 
 ---
+
+## 2026-12-03 — Capture calls with cpal, a macOS 14.6 floor and a weak-linked CoreAudio
+**Chosen:** Capture the call with cpal 0.18 (system output through an input stream built on the default output device: a Core Audio process tap on macOS, WASAPI loopback on Windows) and the microphone as a second cpal input stream. Call recording requires macOS 14.6 or later (checked at run time with `NSProcessInfo`); the app itself still supports macOS 12. CoreAudio is linked weakly (`-Wl,-weak_framework,CoreAudio` in `build.rs`).
+**Alternatives:** Raw Core Audio calls through objc2 or coreaudio-rs; a ScreenCaptureKit audio stream; a virtual audio driver such as BlackHole.
+**Why:** cpal gives one code path for macOS and Windows and already wraps the process tap and the aggregate device. Its loopback needs 14.6. cpal imports `AudioHardwareCreateProcessTap`, which only exists from macOS 14.2, so a strong import would stop the app from launching on macOS 12 to 14.1; a weak import is resolved lazily and is never called below 14.6. A virtual driver would need an installer and admin rights.
+**Trade-offs:** Users on macOS 12 to 14.5 cannot record calls. cpal's loopback support is recent and may have rough edges.
+**Revisit if:** cpal's loopback proves unreliable on real calls, or the 14.6 floor excludes too many users.
+
+---

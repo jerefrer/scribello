@@ -41,6 +41,7 @@ log = "0.4"
 percent-encoding = "2"
 sys-locale = "0.3"
 tauri-plugin-log = "2"
+cpal = "0.18.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.16", features = ["metal"] }

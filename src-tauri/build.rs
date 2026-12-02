@@ -1,5 +1,6 @@
 fn main() {
     link_clang_runtime();
+    weak_link_core_audio();
     tauri_build::build()
 }
 
@@ -24,5 +25,15 @@ fn link_clang_runtime() {
             println!("cargo:rustc-link-lib=static=clang_rt.osx");
         }
         _ => println!("cargo:warning=clang runtime not found; linking may fail for older macOS targets"),
+    }
+}
+
+/// cpal's loopback capture imports `AudioHardwareCreateProcessTap`, which only
+/// exists from macOS 14.2. Linking CoreAudio weakly turns that import into a
+/// weak one so the app still launches on macOS 12 to 14.1; the call feature
+/// checks the OS version before it touches the symbol.
+fn weak_link_core_audio() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rustc-link-arg=-Wl,-weak_framework,CoreAudio");
     }
 }
