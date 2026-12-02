@@ -52,6 +52,7 @@ const transcripts: Meta[] = [
     status: "running",
     options: { languages: [], speakers: null, quality: "accurate", useGlossary: true },
     speakerNames: [],
+    source: "file",
   },
   {
     id: "done",
@@ -63,6 +64,7 @@ const transcripts: Meta[] = [
     language: "en",
     options: { languages: [], speakers: null, quality: "accurate", useGlossary: true },
     speakerNames: ["Claire Martin", "Tomáš Novák"],
+    source: "file",
   },
   {
     id: "failed",
@@ -73,6 +75,7 @@ const transcripts: Meta[] = [
     error: "interrupted",
     options: { languages: ["fr"], speakers: 1, quality: "fast", useGlossary: true },
     speakerNames: [],
+    source: "file",
   },
 ];
 
@@ -87,6 +90,16 @@ let settings: Settings = {
   clickToSeek: true,
   uiLanguage: new URLSearchParams(location.search).get("lang"),
   autoUpdate: true,
+  calls: {
+    recordMic: true,
+    micId: null,
+    captions: true,
+    translateTo: "fr",
+    shape: "bar",
+    textSize: 20,
+    showTranslation: true,
+    window: null,
+  },
 };
 let glossary: Glossary = {
   terms: ["Dvořák", "Janáček", "Martinů", "Antonín", "Smetana", "Bohuslav", "Vltava", "Kubelík", "Brno", "Leoš"],

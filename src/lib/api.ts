@@ -4,7 +4,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Quality = "accurate" | "fast";
-export type Status = "queued" | "running" | "done" | "failed" | "cancelled";
+/** "recording": a call being recorded. A call entry is "done" once recorded, even before it is transcribed. */
+export type Status = "queued" | "running" | "recording" | "done" | "failed" | "cancelled";
+/** "call": a recorded call, whose audio lives in the entry's own folder. */
+export type Source = "file" | "call";
 
 export interface Word {
   text: string;
@@ -48,6 +51,7 @@ export interface Meta {
   duration?: number | null;
   language?: string | null;
   speakerNames: string[];
+  source: Source;
 }
 
 export interface Settings {
@@ -62,6 +66,31 @@ export interface Settings {
   clickToSeek: boolean;
   uiLanguage: string | null;
   autoUpdate: boolean;
+  calls: CallSettings;
+}
+
+export type CaptionShape = "bar" | "panel";
+
+/** A window's position and size, in logical pixels. */
+export interface WindowRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The choices of the "record a call" sheet and the captions window, as last made. */
+export interface CallSettings {
+  recordMic: boolean;
+  /** Null uses the default microphone. */
+  micId: string | null;
+  captions: boolean;
+  /** Null turns translation off. */
+  translateTo: string | null;
+  shape: CaptionShape;
+  textSize: number;
+  showTranslation: boolean;
+  window: WindowRect | null;
 }
 
 export interface AppInfo {
@@ -113,6 +142,8 @@ export const api = {
     patch: { title?: string; speakerNames?: string[]; audioPath?: string },
   ) => invoke<Meta>("update_meta", { id, ...patch }),
   saveDoc: (id: string, doc: unknown) => invoke<void>("save_doc", { id, doc }),
+  /** A call's live captions, until a full transcription replaces them. */
+  getDraft: (id: string) => invoke<Transcript | null>("get_draft", { id }),
   searchTranscripts: (query: string) => invoke<SearchHit[]>("search_transcripts", { query }),
   getGlossary: () => invoke<Glossary>("get_glossary"),
   setGlossary: (terms: string[]) => invoke<Glossary>("set_glossary", { terms }),

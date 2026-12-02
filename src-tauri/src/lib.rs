@@ -147,6 +147,11 @@ fn save_doc(state: State<AppState>, id: String, doc: serde_json::Value) -> CmdRe
 }
 
 #[tauri::command]
+fn get_draft(state: State<AppState>, id: String) -> CmdResult<Option<engine::pipeline::Transcript>> {
+    state.store.draft(&id).map_err(err)
+}
+
+#[tauri::command]
 fn get_glossary(state: State<AppState>) -> Glossary {
     state.store.glossary()
 }
@@ -273,6 +278,7 @@ pub fn run() {
             delete_transcript,
             update_meta,
             save_doc,
+            get_draft,
             search_transcripts,
             get_glossary,
             set_glossary,

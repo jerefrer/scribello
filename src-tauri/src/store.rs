@@ -4,6 +4,8 @@
 //! transcripts/<id>/meta.json     what the library lists
 //! transcripts/<id>/result.json   the engine's output, never modified
 //! transcripts/<id>/doc.json      the edited document (written by the editor)
+//! transcripts/<id>/draft.json    a call's live captions, until it is transcribed
+//! transcripts/<id>/call.wav      a call's recording, owned by the entry
 //! glossary.json, settings.json
 //! models/
 //! ```
@@ -22,9 +24,22 @@ use crate::jobs::JobOptions;
 pub enum Status {
     Queued,
     Running,
+    /// A call being recorded; it becomes `Done` (recorded, not transcribed) at stop.
+    Recording,
     Done,
     Failed,
     Cancelled,
+}
+
+/// Where an entry's audio comes from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Source {
+    /// A file the user picked; the entry only points to it.
+    #[default]
+    File,
+    /// A recorded call; the audio is `call.wav` in the entry's folder.
+    Call,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -45,6 +60,8 @@ pub struct Meta {
     pub language: Option<String>,
     #[serde(default)]
     pub speaker_names: Vec<String>,
+    #[serde(default)]
+    pub source: Source,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -74,6 +91,60 @@ pub struct Settings {
     pub ui_language: Option<String>,
     /// Check GitHub for new versions in the background. Manual checks always work.
     pub auto_update: bool,
+    #[serde(default)]
+    pub calls: CallSettings,
+}
+
+/// The choices of the "record a call" sheet and the captions window, as last made.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CallSettings {
+    pub record_mic: bool,
+    /// The cpal id of the chosen microphone; `None` uses the default one.
+    pub mic_id: Option<String>,
+    pub captions: bool,
+    /// Language the captions are translated into; `None` turns translation off.
+    pub translate_to: Option<String>,
+    pub shape: CaptionShape,
+    /// Caption text size, in points.
+    pub text_size: u8,
+    pub show_translation: bool,
+    /// Where the captions window was last left; `None` places it by default.
+    pub window: Option<WindowRect>,
+}
+
+impl Default for CallSettings {
+    fn default() -> Self {
+        Self {
+            record_mic: true,
+            mic_id: None,
+            captions: true,
+            translate_to: Some("fr".into()),
+            shape: CaptionShape::Bar,
+            text_size: 20,
+            show_translation: true,
+            window: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CaptionShape {
+    /// A wide subtitle bar at the bottom of the screen.
+    #[default]
+    Bar,
+    Panel,
+}
+
+/// A window's position and size, in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 impl Default for Settings {
@@ -89,6 +160,7 @@ impl Default for Settings {
             click_to_seek: true,
             ui_language: None,
             auto_update: true,
+            calls: CallSettings::default(),
         }
     }
 }
@@ -106,7 +178,8 @@ impl Store {
         self.root.join("models")
     }
 
-    fn dir(&self, id: &str) -> PathBuf {
+    /// The entry's own folder: its JSON files and, for a call, its recording.
+    pub fn entry_dir(&self, id: &str) -> PathBuf {
         self.root.join("transcripts").join(id)
     }
 
@@ -124,33 +197,43 @@ impl Store {
     }
 
     pub fn meta(&self, id: &str) -> Result<Meta> {
-        read_json(&self.dir(id).join("meta.json"))
+        read_json(&self.entry_dir(id).join("meta.json"))
     }
 
     pub fn save_meta(&self, meta: &Meta) -> Result<()> {
-        write_json(&self.dir(&meta.id).join("meta.json"), meta)
+        write_json(&self.entry_dir(&meta.id).join("meta.json"), meta)
     }
 
     pub fn result(&self, id: &str) -> Result<Option<Transcript>> {
-        let p = self.dir(id).join("result.json");
+        let p = self.entry_dir(id).join("result.json");
         if p.exists() { read_json(&p).map(Some) } else { Ok(None) }
     }
 
     pub fn save_result(&self, id: &str, t: &Transcript) -> Result<()> {
-        write_json(&self.dir(id).join("result.json"), t)
+        write_json(&self.entry_dir(id).join("result.json"), t)
     }
 
     pub fn doc(&self, id: &str) -> Result<Option<serde_json::Value>> {
-        let p = self.dir(id).join("doc.json");
+        let p = self.entry_dir(id).join("doc.json");
         if p.exists() { read_json(&p).map(Some) } else { Ok(None) }
     }
 
     pub fn save_doc(&self, id: &str, doc: &serde_json::Value) -> Result<()> {
-        write_json(&self.dir(id).join("doc.json"), doc)
+        write_json(&self.entry_dir(id).join("doc.json"), doc)
+    }
+
+    /// The live captions of a call, kept until a full transcription replaces them.
+    pub fn draft(&self, id: &str) -> Result<Option<Transcript>> {
+        let p = self.entry_dir(id).join("draft.json");
+        if p.exists() { read_json(&p).map(Some) } else { Ok(None) }
+    }
+
+    pub fn save_draft(&self, id: &str, t: &Transcript) -> Result<()> {
+        write_json(&self.entry_dir(id).join("draft.json"), t)
     }
 
     pub fn delete(&self, id: &str) -> Result<()> {
-        std::fs::remove_dir_all(self.dir(id)).context("could not delete the transcript")
+        std::fs::remove_dir_all(self.entry_dir(id)).context("could not delete the transcript")
     }
 
     /// Empty until the user adds terms: the app is not tied to any field.
@@ -293,6 +376,75 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn meta_without_source_loads_as_file() {
+        // Arrange: an entry saved before call recording existed
+        let json = r#"{"id":"a","title":"t","audioPath":"/x.mp3","createdAt":1,"status":"done",
+            "options":{"languages":[],"speakers":null,"quality":"fast","useGlossary":true}}"#;
+
+        // Act
+        let meta: Meta = serde_json::from_str(json).unwrap();
+
+        // Assert
+        assert_eq!(meta.source, Source::File);
+    }
+
+    #[test]
+    fn should_serialise_the_call_source_and_the_recording_status_in_lowercase() {
+        // Act
+        let json = serde_json::to_string(&(Source::Call, Status::Recording)).unwrap();
+
+        // Assert
+        assert_eq!(json, r#"["call","recording"]"#);
+    }
+
+    #[test]
+    fn settings_without_calls_get_defaults() {
+        // Arrange
+        let json = r#"{"quality":"fast"}"#;
+
+        // Act
+        let s: Settings = serde_json::from_str(json).unwrap();
+
+        // Assert
+        assert_eq!(s.calls.translate_to.as_deref(), Some("fr"));
+        assert_eq!(s.calls.shape, CaptionShape::Bar);
+        assert!(s.calls.record_mic && s.calls.captions && s.calls.show_translation);
+        assert_eq!(s.calls.text_size, 20);
+        assert!(s.calls.window.is_none());
+    }
+
+    #[test]
+    fn should_keep_call_defaults_for_fields_missing_from_saved_call_settings() {
+        // Arrange
+        let json = r#"{"calls":{"shape":"panel","window":{"x":1,"y":2,"width":300,"height":80}}}"#;
+
+        // Act
+        let s: Settings = serde_json::from_str(json).unwrap();
+
+        // Assert
+        assert_eq!(s.calls.shape, CaptionShape::Panel);
+        assert_eq!(s.calls.window, Some(WindowRect { x: 1.0, y: 2.0, width: 300.0, height: 80.0 }));
+        assert_eq!(s.calls.translate_to.as_deref(), Some("fr"));
+    }
+
+    #[test]
+    fn draft_roundtrip() {
+        // Arrange
+        let store = Store::new(unique_parent());
+        let draft = Transcript { language: "en".into(), duration: 2.0, speakers: 1, paragraphs: Vec::new() };
+
+        // Act
+        let before = store.draft("a").unwrap();
+        store.save_draft("a", &draft).unwrap();
+        let after = store.draft("a").unwrap();
+
+        // Assert
+        assert!(before.is_none());
+        assert_eq!(after.map(|t| (t.language, t.duration)), Some(("en".to_string(), 2.0)));
+        assert!(store.entry_dir("a").join("draft.json").is_file());
     }
 
     #[test]

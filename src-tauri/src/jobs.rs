@@ -14,7 +14,7 @@ use crate::engine::glossary::key;
 use crate::engine::models::Quality;
 use crate::engine::pipeline::{Engine, Event, Options, Paths, Transcript};
 use crate::engine::CANCELLED;
-use crate::store::{Meta, Status, Store};
+use crate::store::{Meta, Source, Status, Store};
 
 /// What the user chose in the "new transcription" sheet.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -100,6 +100,7 @@ impl Jobs {
             duration: None,
             language: None,
             speaker_names: Vec::new(),
+            source: Source::File,
         };
         self.store.save_meta(&meta)?;
         self.queue.send(meta.id.clone())?;
