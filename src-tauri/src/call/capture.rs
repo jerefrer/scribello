@@ -4,8 +4,9 @@
 //! resampling runs on a forwarding thread per stream, so an audio callback
 //! never blocks.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
+use std::time::Instant;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
@@ -20,6 +21,10 @@ use crate::engine::audio::SAMPLE_RATE;
 /// Raw mono blocks waiting for the forwarding thread, per stream.
 const QUEUE_BLOCKS: usize = 256;
 const RESAMPLER_CHUNK: usize = 1024;
+/// After a stop, how long a forwarder keeps trying to hand a frame to a full
+/// consumer queue before it gives the frame up.
+const STOP_GRACE: std::time::Duration = std::time::Duration::from_millis(250);
+const RETRY_EVERY: std::time::Duration = std::time::Duration::from_millis(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stream {
@@ -52,9 +57,17 @@ impl Downmixer {
         Self { channels: channels.max(1) }
     }
 
-    pub(crate) fn process(&self, interleaved: &[f32]) -> Vec<f32> {
+    /// Converts to f32 and averages in one pass, so a callback allocates once.
+    pub(crate) fn process<T>(&self, interleaved: &[T]) -> Vec<f32>
+    where
+        T: SizedSample,
+        f32: cpal::FromSample<T>,
+    {
         let n = self.channels as f32;
-        interleaved.chunks_exact(self.channels).map(|f| f.iter().sum::<f32>() / n).collect()
+        interleaved
+            .chunks_exact(self.channels)
+            .map(|f| f.iter().map(|s| s.to_sample::<f32>()).sum::<f32>() / n)
+            .collect()
     }
 }
 
@@ -136,12 +149,16 @@ impl StreamResampler {
 pub struct Capture {
     // Streams first: dropping them closes the queues, which ends the threads.
     streams: Vec<cpal::Stream>,
+    stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     drops: Vec<(Stream, Arc<AtomicU64>)>,
 }
 
 impl Drop for Capture {
     fn drop(&mut self) {
+        // Tell the forwarders first: with a full, unread consumer queue they
+        // would otherwise block, and the joins below would never return.
+        self.stop.store(true, Ordering::Relaxed);
         self.streams.clear();
         for thread in self.threads.drain(..) {
             if thread.join().is_err() {
@@ -170,7 +187,7 @@ pub fn start_capture(mic: Option<&str>, tx: SyncSender<Frame>) -> Result<Capture
         None => None,
     };
 
-    let mut capture = Capture { streams: Vec::new(), threads: Vec::new(), drops: Vec::new() };
+    let mut capture = Capture { streams: Vec::new(), stop: Arc::new(AtomicBool::new(false)), threads: Vec::new(), drops: Vec::new() };
     // On failure the partial `capture` is dropped, which stops what started.
     // The call stream is an input stream built on the output device: cpal
     // records the system output through a process tap (macOS) or WASAPI
@@ -218,11 +235,12 @@ fn spawn_stream(
 
     let mut resampler = StreamResampler::new(rate)?;
     let out = tx.clone();
+    let stop = capture.stop.clone();
     let thread = std::thread::Builder::new()
         .name(format!("capture-{source:?}"))
         .spawn(move || {
             let forward = |samples: Vec<f32>| {
-                samples.is_empty() || out.send(Frame::Audio { source, samples }).is_ok()
+                samples.is_empty() || send_until_stopped(&out, Frame::Audio { source, samples }, &stop)
             };
             for block in raw_rx {
                 match resampler.push(&block) {
@@ -233,7 +251,7 @@ fn spawn_stream(
                     }
                     Err(e) => {
                         log::warn!("{source:?} resampling failed: {e}");
-                        let _ = out.send(Frame::Error(format!("{source:?} resampling failed: {e}")));
+                        send_until_stopped(&out, Frame::Error(format!("{source:?} resampling failed: {e}")), &stop);
                         return;
                     }
                 }
@@ -253,6 +271,28 @@ fn spawn_stream(
     Ok(())
 }
 
+/// Hand `frame` to the consumer without ever blocking for good. While running
+/// it waits for room; once `stop` is set it retries for [`STOP_GRACE`] so the
+/// last frames still reach a live consumer, then gives up. Returns whether the
+/// frame was delivered.
+fn send_until_stopped(tx: &SyncSender<Frame>, mut frame: Frame, stop: &AtomicBool) -> bool {
+    let mut stopped_at: Option<Instant> = None;
+    loop {
+        match tx.try_send(frame) {
+            Ok(()) => return true,
+            Err(TrySendError::Disconnected(_)) => return false,
+            Err(TrySendError::Full(back)) => frame = back,
+        }
+        if stop.load(Ordering::Relaxed) {
+            let since = *stopped_at.get_or_insert_with(Instant::now);
+            if since.elapsed() >= STOP_GRACE {
+                return false;
+            }
+        }
+        std::thread::sleep(RETRY_EVERY);
+    }
+}
+
 fn build<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
@@ -266,8 +306,7 @@ where
     f32: cpal::FromSample<T>,
 {
     let callback = move |data: &[T], _: &cpal::InputCallbackInfo| {
-        let floats: Vec<f32> = data.iter().map(|s| s.to_sample::<f32>()).collect();
-        match raw_tx.try_send(downmixer.process(&floats)) {
+        match raw_tx.try_send(downmixer.process(data)) {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => {
                 drops.fetch_add(1, Ordering::Relaxed);
@@ -319,6 +358,43 @@ mod tests {
         out.extend(resampler.flush().unwrap());
         let len = out.len() as f64;
         assert!((len - 16_000.0).abs() <= 160.0, "got {len} samples");
+    }
+
+    fn audio() -> Frame {
+        Frame::Audio { source: Stream::Call, samples: vec![0.0; 4] }
+    }
+
+    #[test]
+    fn should_give_up_when_stopped_and_the_receiver_is_full_and_never_read() {
+        let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+        tx.send(audio()).unwrap();
+        let stop = Arc::new(AtomicBool::new(true));
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            done_tx.send(send_until_stopped(&tx, audio(), &stop)).ok();
+        });
+        let delivered = done_rx.recv_timeout(std::time::Duration::from_secs(5)).expect("teardown hung");
+        assert!(!delivered);
+    }
+
+    #[test]
+    fn should_deliver_after_stop_when_the_consumer_is_still_reading() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        tx.send(audio()).unwrap();
+        let stop = AtomicBool::new(true);
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            rx.iter().take(2).count()
+        });
+        assert!(send_until_stopped(&tx, audio(), &stop));
+        assert_eq!(reader.join().unwrap(), 2);
+    }
+
+    #[test]
+    fn should_stop_when_the_receiver_is_gone() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        drop(rx);
+        assert!(!send_until_stopped(&tx, audio(), &AtomicBool::new(false)));
     }
 
     #[test]
