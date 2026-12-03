@@ -274,15 +274,25 @@ pub async fn download_translation(
     tokio::fs::create_dir_all(&root).await?;
     let part = root.join(format!("{}.part", t.file));
     fetch(&format!("{TRANSLATION_URL}/{}", t.file), t.size, &part, on_progress, cancel).await?;
-    let (src, dest) = (part.clone(), translation_dir(dir, code));
-    tokio::task::spawn_blocking(move || extract_all(&src, &dest)).await??;
-    tokio::fs::remove_file(&part).await?;
-    Ok(())
+    install_translation(part, translation_dir(dir, code)).await
+}
+
+/// Unpack a downloaded translation tar into `dest` and remove the tar.
+async fn install_translation(part: PathBuf, dest: PathBuf) -> Result<()> {
+    let src = part.clone();
+    let unpacked = tokio::task::spawn_blocking(move || extract_all(&src, &dest)).await?;
+    // Complete but unusable (corrupt, unsafe): drop it, or every retry would
+    // find a full .part, skip the download and fail the same way.
+    tokio::fs::remove_file(&part).await.ok();
+    unpacked
 }
 
 pub fn delete_translation(dir: &Path, code: &str) -> Result<()> {
     if translation_spec(code).is_none() {
         bail!("no translation model for {code}");
+    }
+    if let Some(t) = translation_spec(code) {
+        std::fs::remove_file(dir.join("translation").join(format!("{}.part", t.file))).ok();
     }
     match std::fs::remove_dir_all(translation_dir(dir, code)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
@@ -443,5 +453,41 @@ mod tests {
         assert!(!de.exists());
         assert!(again.is_ok());
         assert!(unknown.is_err());
+    }
+
+    #[test]
+    fn should_remove_the_download_and_leave_nothing_installed_when_unpacking_fails() {
+        // Arrange
+        let dir = scratch("corrupt");
+        let part = dir.join("opus-mt-en-fr.tar.part");
+        std::fs::write(&part, vec![7u8; 2048]).unwrap();
+        let dest = translation_dir(&dir, "fr");
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+
+        // Act
+        let result = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(install_translation(part.clone(), dest.clone()));
+
+        // Assert
+        assert!(result.is_err());
+        assert!(!part.exists(), "a retry would reuse the corrupt download");
+        assert!(!dest.exists() && !dest.with_extension("tmp").exists());
+    }
+
+    #[test]
+    fn should_delete_a_stale_partial_download_with_the_model() {
+        // Arrange
+        let dir = scratch("stale-part");
+        let part = dir.join("translation").join("opus-mt-en-es.tar.part");
+        std::fs::create_dir_all(part.parent().unwrap()).unwrap();
+        std::fs::write(&part, "x").unwrap();
+
+        // Act
+        delete_translation(&dir, "es").unwrap();
+
+        // Assert
+        assert!(!part.exists());
     }
 }

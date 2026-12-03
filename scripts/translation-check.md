@@ -56,8 +56,7 @@ Whisper model.
 Local-only check: 25 sentences sampled from two of the owner's real English
 teaching transcripts (not committed): en-fr 17/25 acceptable, median 274 ms,
 p90 406 ms (these sentences are longer, up to 35 words). Most failures were
-Vajrayana terms ("empowerment" rendered as "autonomisation"/"pouvoir",
-"mudra" as "boue"). en-es and en-de took a median of 265 ms and 240 ms on
+specialised domain vocabulary. en-es and en-de took a median of 265 ms and 240 ms on
 the same sample (quality not scored).
 
 Pairs to list in `TRANSLATIONS`: fr, es, de, it, pt, nl, ru. Chinese fails the

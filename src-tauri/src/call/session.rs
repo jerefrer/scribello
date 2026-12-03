@@ -319,7 +319,10 @@ impl CallSession {
                     // Fails only if the recording thread is gone; stop reports that.
                     attach.send(audio).ok();
                     live = Some(captioner);
-                    if let Some(target) = opts.translate_to.clone() {
+                    // Opus-MT translates from English only: with another
+                    // language chosen, there is nothing to translate.
+                    let english = opts.language.as_deref().is_none_or(|l| l == "en");
+                    if let Some(target) = opts.translate_to.clone().filter(|_| english) {
                         match TranslationWorker::spawn(finals_rx, translations, target, notify.clone()) {
                             Ok(worker) => translation = Some(worker),
                             Err(e) => log::warn!("call {}: no live translation: {e:#}", meta.id),
@@ -482,6 +485,7 @@ fn translate_finals(
             continue;
         }
         match translator.translate(text) {
+            Ok(translated) if translated.trim().is_empty() => {}
             Ok(translated) => {
                 notify.translation(&CaptionTranslation { utterance: caption.utterance, text: translated, target: target.into() })
             }
@@ -1199,6 +1203,56 @@ mod tests {
 
         // Assert
         assert_eq!(meta.status, Status::Done);
+    }
+
+    #[test]
+    fn should_not_load_a_translator_when_the_call_language_is_not_english() {
+        // Arrange
+        struct Asked(Arc<AtomicBool>);
+        impl TranslationFactory for Asked {
+            fn loader(&self, _target: &str) -> LoadTranslator {
+                self.0.store(true, Ordering::SeqCst);
+                Box::new(|| Err(anyhow!("not expected")))
+            }
+        }
+        let asked = Arc::new(AtomicBool::new(false));
+        let captions = FakeCaptions { heard: Default::default(), finals: Vec::new(), fail: false };
+        let opts = CallOptions { translate_to: Some("fr".into()), language: Some("fr".into()), ..captions_on() };
+
+        // Act
+        let (session, _) = CallSession::start_with(
+            Arc::new(Silent),
+            temp_store(),
+            Arc::new(FakeQueue::default()),
+            &OneSecondCapture,
+            &captions,
+            &Asked(asked.clone()),
+            opts,
+        )
+        .unwrap();
+        session.stop().unwrap();
+
+        // Assert
+        assert!(!asked.load(Ordering::SeqCst), "a translator was requested for a French call");
+    }
+
+    #[test]
+    fn should_not_emit_an_empty_translation() {
+        // Arrange
+        struct Blank;
+        impl Translate for Blank {
+            fn translate(&mut self, _text: &str) -> Result<String> {
+                Ok("  ".into())
+            }
+        }
+        let notify = Recording::default();
+        let rx = send_all(vec![final_caption(0, 0.0, 1.0, "Hello.")]);
+
+        // Act
+        translate_finals(rx, &mut Blank, "fr", &notify, &AtomicBool::new(false));
+
+        // Assert
+        assert!(notify.0.lock().unwrap().is_empty());
     }
 
     #[test]
