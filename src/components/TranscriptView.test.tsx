@@ -76,4 +76,20 @@ describe("TranscriptView of a recorded call", () => {
     fireEvent.click(action);
     expect(backend.setPendingCall).toHaveBeenCalledWith({ entry: meta, languages: [], hint: false });
   });
+
+  it("should warn that deleting a call entry deletes its recording too", async () => {
+    // Arrange
+    render(
+      <I18nProvider lang="en">
+        <TranscriptView id="call-1" />
+      </I18nProvider>,
+    );
+    await screen.findByText("Hello everyone");
+
+    // Act
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+    // Assert
+    expect(await screen.findByText("The recording itself will be deleted too.")).toBeTruthy();
+  });
 });
