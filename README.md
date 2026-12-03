@@ -244,6 +244,7 @@ Scribello stands on the shoulders of
 [pyannote](https://github.com/pyannote/pyannote-audio) segmentation and
 [3D-Speaker](https://github.com/modelscope/3D-Speaker) models and k2-fsa's
 [Zipformer audio tagging](https://huggingface.co/k2-fsa/sherpa-onnx-zipformer-small-audio-tagging-2024-04-15) model,
+[Silero VAD](https://github.com/snakers4/silero-vad) for the live captions,
 [Helsinki-NLP's OPUS-MT](https://github.com/Helsinki-NLP/Opus-MT) translation models
 (CC BY 4.0, converted to safetensors for Scribello),
 [candle](https://github.com/huggingface/candle),
@@ -253,6 +254,8 @@ Scribello stands on the shoulders of
 Code under the [MIT licence](LICENSE). The bundled word lists are CC BY-SA 4.0
 (see [`SOURCE.md`](src-tauri/resources/wordlists/SOURCE.md)); the bundled sound
 classifier is Apache 2.0 (see [`SOURCE.md`](src-tauri/resources/sound-tagging/SOURCE.md));
+the bundled Silero VAD voice activity model is MIT (see
+[`SOURCE.md`](src-tauri/resources/vad/SOURCE.md));
 the speech models are downloaded from their publishers under their own licences
 (MIT, Apache 2.0). The optional translation models (French, Spanish, German,
 Italian, Portuguese, Dutch and Russian) are Helsinki-NLP's OPUS-MT models under
