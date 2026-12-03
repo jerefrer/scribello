@@ -206,6 +206,17 @@ const fr = {
 
   "unit.gb": "Go",
   "unit.min": "min",
+
+  "captions.waiting": "Les sous-titres apparaîtront ici dès que quelqu'un parlera.",
+  "captions.recording": "Enregistrement : {time}",
+  "captions.smaller": "Texte plus petit",
+  "captions.larger": "Texte plus grand",
+  "captions.showTranslation": "Afficher la traduction ({code})",
+  "captions.hideTranslation": "Masquer la traduction ({code})",
+  "captions.asPanel": "Afficher en panneau",
+  "captions.asBar": "Afficher en bandeau",
+  "captions.stop": "Arrêter",
+  "captions.stopHint": "Arrêter l'enregistrement de l'appel",
 } as const;
 
 export type Key = keyof typeof fr;
@@ -414,6 +425,17 @@ const en: Record<Key, string> = {
 
   "unit.gb": "GB",
   "unit.min": "min",
+
+  "captions.waiting": "Captions will appear here as soon as someone speaks.",
+  "captions.recording": "Recording: {time}",
+  "captions.smaller": "Smaller text",
+  "captions.larger": "Larger text",
+  "captions.showTranslation": "Show the translation ({code})",
+  "captions.hideTranslation": "Hide the translation ({code})",
+  "captions.asPanel": "Show as a panel",
+  "captions.asBar": "Show as a bar",
+  "captions.stop": "Stop",
+  "captions.stopHint": "Stop recording the call",
 };
 
 const dictionaries = { fr, en } as const;

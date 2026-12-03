@@ -32,6 +32,13 @@
   --color-sp5: #a07a2c;
   --color-sp6: #6d6d6d;
 
+  /* Live captions window: white subtitles on a dark veil over the call. */
+  --color-caption: rgb(0 0 0 / 0.78);
+  --color-caption-ink: #ffffff;
+  --color-caption-soft: rgb(255 255 255 / 0.62);
+  --color-caption-control: rgb(255 255 255 / 0.16);
+  --color-rec: #e5483d;
+
   --radius-card: 14px;
   --shadow-card: 0 1px 2px rgb(60 40 20 / 0.05), 0 4px 16px rgb(60 40 20 / 0.06);
   --shadow-pop: 0 2px 6px rgb(60 40 20 / 0.08), 0 12px 32px rgb(60 40 20 / 0.14);
@@ -64,6 +71,12 @@ textarea,
 
 button {
   cursor: default;
+}
+
+/* The captions window is transparent: only its rounded veil shows. */
+body.captions {
+  background: transparent;
+  color: var(--color-caption-ink);
 }
 
 /* Window drag region for the overlay title bar on macOS. */

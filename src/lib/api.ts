@@ -139,6 +139,25 @@ export interface CallOptions {
   translateTo: string | null;
 }
 
+/** One line of live captions: a partial may still change, a final is the utterance's last word. */
+export interface Caption {
+  utterance: number;
+  /** Seconds from the start of the recording. */
+  start: number;
+  end: number;
+  /** A final with empty text clears the partial line of its utterance. */
+  text: string;
+  language: string;
+  isFinal: boolean;
+}
+
+/** A final caption translated into `target`. */
+export interface CaptionTranslation {
+  utterance: number;
+  text: string;
+  target: string;
+}
+
 export type Stage = "loadingModel" | "readingAudio" | "transcribing" | "findingSpeakers";
 
 export type JobEvent =
@@ -194,6 +213,9 @@ export const events = {
   /** Each second while a call is recorded: seconds since it started. */
   onCallTick: (cb: (id: string, elapsed: number) => void): Promise<UnlistenFn> =>
     listen<{ id: string; elapsed: number }>("call-tick", (e) => cb(e.payload.id, e.payload.elapsed)),
+  onCaption: (cb: (c: Caption) => void): Promise<UnlistenFn> => listen<Caption>("caption", (e) => cb(e.payload)),
+  onCaptionTranslation: (cb: (t: CaptionTranslation) => void): Promise<UnlistenFn> =>
+    listen<CaptionTranslation>("caption-translation", (e) => cb(e.payload)),
 };
 
 export const AUDIO_EXTENSIONS = [
