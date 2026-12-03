@@ -26,6 +26,8 @@ pub struct AppState {
     download_cancel: Mutex<Option<Arc<AtomicBool>>>,
     /// The call being recorded, if any.
     call: Mutex<Option<CallSession>>,
+    /// Calls taken out of `call` whose recording is still being finished.
+    stopping: call::Stopping,
     /// A sample glossary (Buddhist vocabulary) the user can load to see how it works.
     example_glossary: String,
 }
@@ -230,9 +232,19 @@ async fn start_call(app: AppHandle, state: State<'_, AppState>, options: CallOpt
 
 #[tauri::command]
 async fn stop_call(state: State<'_, AppState>) -> CmdResult<Meta> {
-    let session = state.call.lock().map_err(err)?.take().ok_or("No call is being recorded.")?;
+    // Marked as stopping before the session leaves `call`, so quitting
+    // meanwhile always sees one or the other and waits (see `run`).
+    let (session, _stop_in_progress) = {
+        let mut call = state.call.lock().map_err(err)?;
+        let session = call.take().ok_or("No call is being recorded.")?;
+        (session, state.stopping.begin())
+    };
     session.stop().map_err(|e| format!("{e:#}"))
 }
+
+/// How long quitting waits for a stop in progress: past the translation
+/// drain (10 s) plus the captioner's last sentence.
+const EXIT_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Label of the live captions window (captions.html).
 const CAPTIONS_WINDOW: &str = "captions";
@@ -538,7 +550,14 @@ pub fn run() {
             let example_glossary = std::fs::read_to_string(resources.join("glossaries/buddhism.txt")).unwrap_or_default();
             call::session::recover_interrupted(&store);
             let jobs = Jobs::start(app.handle().clone(), store.clone(), resources.clone());
-            app.manage(AppState { store, jobs, download_cancel: Mutex::new(None), call: Mutex::new(None), example_glossary });
+            app.manage(AppState {
+                store,
+                jobs,
+                download_cancel: Mutex::new(None),
+                call: Mutex::new(None),
+                stopping: call::Stopping::default(),
+                example_glossary,
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -583,6 +602,10 @@ pub fn run() {
                         if let Err(e) = session.stop() {
                             log::error!("could not stop the call at exit: {e:#}");
                         }
+                    }
+                    // A Stop pressed just before quitting is still finishing call.wav.
+                    if !state.stopping.wait(EXIT_STOP_WAIT) {
+                        log::error!("quitting before the call recording was finished ({EXIT_STOP_WAIT:?} waited)");
                     }
                     state.jobs.shutdown();
                 }
