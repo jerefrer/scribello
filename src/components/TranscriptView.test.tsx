@@ -27,6 +27,9 @@ const draft: Transcript = {
 const backend = vi.hoisted(() => ({
   setPendingCall: vi.fn(),
   saveDoc: vi.fn(async () => {}),
+  retryTranscription: vi.fn(async (id: string) => ({ id })),
+  /** Entries the app knows; the recorded call when null. */
+  transcripts: null as Meta[] | null,
 }));
 
 vi.mock("../lib/api", () => ({
@@ -35,11 +38,12 @@ vi.mock("../lib/api", () => ({
     getTranscript: async () => ({ meta, result: null, doc: null, audioExists: false }),
     getDraft: async () => draft,
     saveDoc: backend.saveDoc,
+    retryTranscription: backend.retryTranscription,
   },
 }));
 vi.mock("../state", () => ({
   useApp: () => ({
-    transcripts: [meta],
+    transcripts: backend.transcripts ?? [meta],
     live: {},
     info: null,
     setPendingCall: backend.setPendingCall,
@@ -54,6 +58,8 @@ afterEach(() => {
   cleanup();
   backend.setPendingCall.mockClear();
   backend.saveDoc.mockClear();
+  backend.retryTranscription.mockClear();
+  backend.transcripts = null;
 });
 
 describe("TranscriptView of a recorded call", () => {
@@ -91,5 +97,38 @@ describe("TranscriptView of a recorded call", () => {
 
     // Assert
     expect(await screen.findByText("The recording itself will be deleted too.")).toBeTruthy();
+  });
+});
+
+describe("TranscriptView of a failed entry", () => {
+  function renderFailed(entry: Meta, lang: "en" | "fr" = "en") {
+    backend.transcripts = [entry];
+    render(
+      <I18nProvider lang={lang}>
+        <TranscriptView id={entry.id} />
+      </I18nProvider>,
+    );
+  }
+
+  it("should offer to transcribe the recording of a failed call", async () => {
+    // Arrange
+    renderFailed({ ...meta, status: "failed", error: "the recording thread panicked" });
+
+    // Act
+    fireEvent.click(screen.getByRole("button", { name: "Transcribe the recording" }));
+
+    // Assert
+    expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+    expect(backend.retryTranscription).toHaveBeenCalledWith("call-1");
+  });
+
+  it("should say it in French for a call", () => {
+    renderFailed({ ...meta, status: "failed" }, "fr");
+    expect(screen.getByRole("button", { name: "Transcrire l'enregistrement" })).toBeTruthy();
+  });
+
+  it("should still offer to start a failed file transcription again", () => {
+    renderFailed({ ...meta, id: "file-1", source: "file", status: "failed" });
+    expect(screen.getByRole("button", { name: "Start again" })).toBeTruthy();
   });
 });

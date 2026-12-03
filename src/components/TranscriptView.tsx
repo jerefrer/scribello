@@ -186,7 +186,8 @@ function StoppedView({ meta }: { meta: Meta }) {
           )}
           <Button variant="primary" className="mt-6" onClick={async () => updateMeta(await api.retryTranscription(meta.id))}>
             <RotateCcw size={15} />
-            {t("failed.retry")}
+            {/* Queues a transcription: for a call, of what was recorded. */}
+            {t(meta.source === "call" ? "failed.transcribeCall" : "failed.retry")}
           </Button>
         </div>
       </div>
