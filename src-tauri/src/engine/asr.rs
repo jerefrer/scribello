@@ -28,6 +28,8 @@ pub struct Request<'a> {
     pub prompt: &'a str,
     /// Second attempt after a repetition loop: no prompt influence, sampling.
     pub retry: bool,
+    /// Live captions: greedy decoding and no per-token times, for speed.
+    pub fast: bool,
 }
 
 pub struct Output {
@@ -76,6 +78,8 @@ impl Recognizer {
     ) -> Result<Output> {
         let mut params = if req.retry {
             FullParams::new(SamplingStrategy::Greedy { best_of: 5 })
+        } else if req.fast {
+            FullParams::new(SamplingStrategy::Greedy { best_of: 1 })
         } else {
             FullParams::new(SamplingStrategy::BeamSearch { beam_size: 5, patience: -1.0 })
         };
@@ -85,7 +89,7 @@ impl Recognizer {
         params.set_print_realtime(false);
         params.set_print_special(false);
         params.set_print_timestamps(false);
-        params.set_token_timestamps(true);
+        params.set_token_timestamps(!req.fast);
         params.set_suppress_nst(true);
         if req.retry {
             params.set_temperature(0.4);

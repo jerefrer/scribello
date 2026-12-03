@@ -216,7 +216,7 @@ impl Engine {
                     let emit = emit.clone();
                     move |f: f32| emit(Event::Progress { fraction: base + span * f })
                 };
-                let mut req = Request { samples: slice, offset: time.start, language: &language, prompt: &prompt, retry: false };
+                let mut req = Request { samples: slice, offset: time.start, language: &language, prompt: &prompt, retry: false, fast: false };
                 let t = std::time::Instant::now();
                 let first = recognizer.transcribe(&req, progress.clone(), cancel.clone())?;
                 timing.decoding += t.elapsed();

@@ -51,7 +51,8 @@
     "resources": {
       "resources/wordlists/": "resources/wordlists/",
       "resources/glossaries/": "resources/glossaries/",
-      "resources/sound-tagging/": "resources/sound-tagging/"
+      "resources/sound-tagging/": "resources/sound-tagging/",
+      "resources/vad/": "resources/vad/"
     },
     "category": "Productivity",
     "shortDescription": "Local transcription with word-synced editing",

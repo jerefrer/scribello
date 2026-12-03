@@ -3,22 +3,33 @@
 //!
 //! The mixing and the WAV writes run on the session's own thread, never in
 //! an audio callback: the writer syncs the file to disk every 2 s.
+//!
+//! With captions on, the call stream (never the microphone) also goes to the
+//! live captioner, and its final sentences become the entry's draft at stop.
 
 use std::any::Any;
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{
+    channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError, TrySendError,
+};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
-use super::capture::{self, Frame};
+use super::capture::{self, Frame, Stream};
+use super::live::{Caption, Captioner};
 use super::mixer::Mixer;
 use super::wav::WavWriter;
+use crate::engine::assemble::Paragraph;
 use crate::engine::audio::SAMPLE_RATE;
+use crate::engine::models::{self, ModelId};
+use crate::engine::pipeline::Transcript;
+use crate::engine::types::Word;
 use crate::jobs::{JobOptions, Jobs};
 use crate::store::{Meta, Settings, Source, Status, Store};
 
@@ -28,6 +39,9 @@ const FRAME_QUEUE: usize = 1024;
 /// How often the session thread wakes without audio, to keep ticking.
 const POLL: Duration = Duration::from_millis(200);
 const WAV_HEADER_LEN: u64 = 44;
+/// Call audio kept for the captioner until it starts: the queue settles
+/// within seconds; past two minutes the call goes on without captions.
+const MAX_CAPTION_BACKLOG: usize = 120 * SAMPLE_RATE as usize;
 
 /// What the "record a call" sheet sends.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -69,6 +83,24 @@ pub trait Notify: Send + Sync {
     fn tick(&self, id: &str, elapsed: f64);
 }
 
+/// Live captions of the call stream, once started.
+pub trait Captions: Send {
+    /// Waits for the audio already sent to be captioned; returns the finals.
+    fn stop(self: Box<Self>) -> Vec<Caption>;
+}
+
+/// Running captions, and the sender their audio goes to.
+pub type StartedCaptions = (Box<dyn Captions>, SyncSender<Vec<f32>>);
+
+/// Starts the live captions. Finals also go to `on_final` as they come.
+pub trait CaptionsFactory {
+    fn start(
+        &self,
+        language: Option<String>,
+        on_final: Sender<Caption>,
+    ) -> Result<StartedCaptions>;
+}
+
 struct CpalCapture;
 
 impl CaptureFactory for CpalCapture {
@@ -92,6 +124,34 @@ impl QueueControl for Jobs {
     }
 }
 
+impl Captions for Captioner {
+    fn stop(self: Box<Self>) -> Vec<Caption> {
+        Captioner::stop(*self)
+    }
+}
+
+/// Captions with the turbo model, already used by the "fast" quality.
+struct TurboCaptions {
+    app: AppHandle,
+    models: PathBuf,
+    vad: PathBuf,
+}
+
+impl CaptionsFactory for TurboCaptions {
+    fn start(
+        &self,
+        language: Option<String>,
+        on_final: Sender<Caption>,
+    ) -> Result<StartedCaptions> {
+        if !models::is_installed(&self.models, ModelId::WhisperLargeV3Turbo) {
+            bail!("the fast speech model is not downloaded");
+        }
+        let model = models::path(&self.models, ModelId::WhisperLargeV3Turbo);
+        let (captioner, audio) = Captioner::spawn(self.app.clone(), &model, &self.vad, language, on_final)?;
+        Ok((Box::new(captioner), audio))
+    }
+}
+
 impl Notify for AppHandle {
     fn status(&self, meta: &Meta) {
         self.emit("job-status", meta).ok();
@@ -109,6 +169,10 @@ pub struct CallSession {
     /// `None` once stopped.
     capture: Option<Box<dyn Any + Send>>,
     thread: Option<JoinHandle<Result<f64>>>,
+    /// `None` when captions are off, or once stopped.
+    captions: Option<Box<dyn Captions>>,
+    /// Final captions as they come, for the translation worker to take.
+    _finals: Option<Receiver<Caption>>,
 }
 
 impl CallSession {
@@ -121,7 +185,12 @@ impl CallSession {
                 log::warn!("no default microphone: recording the call sound only");
             }
         }
-        Self::start_with(Arc::new(app.clone()), store.clone(), Arc::new(jobs.clone()), &CpalCapture, opts)
+        let captions = TurboCaptions {
+            app: app.clone(),
+            models: store.models_dir(),
+            vad: app.path().resource_dir()?.join("resources/vad/silero_vad.onnx"),
+        };
+        Self::start_with(Arc::new(app.clone()), store.clone(), Arc::new(jobs.clone()), &CpalCapture, &captions, opts)
     }
 
     pub(crate) fn start_with(
@@ -129,6 +198,7 @@ impl CallSession {
         store: Arc<Store>,
         queue: Arc<dyn QueueControl>,
         factory: &dyn CaptureFactory,
+        captions: &dyn CaptionsFactory,
         opts: CallOptions,
     ) -> Result<(Self, Meta)> {
         let mic = if opts.record_mic { opts.mic_id.clone() } else { None };
@@ -143,6 +213,14 @@ impl CallSession {
         let id = uuid::Uuid::new_v4().to_string();
         let dir = store.entry_dir(&id);
         let meta = new_meta(id.clone(), dir.join("call.wav"), &opts, &store.settings());
+        // The captioner starts once the queue has settled; meanwhile the
+        // recording thread keeps the call audio for it.
+        let (attach, feed) = if opts.captions {
+            let (tx, rx) = sync_channel(1);
+            (Some(tx), CaptionFeed::new(Some(rx)))
+        } else {
+            (None, CaptionFeed::new(None))
+        };
         let started = (|| -> Result<JoinHandle<Result<f64>>> {
             std::fs::create_dir_all(&dir).context("cannot create the recording's folder")?;
             let wav = WavWriter::create(&meta.audio_path)?;
@@ -150,7 +228,7 @@ impl CallSession {
             let (mixer, notify) = (Mixer::new(mic.is_some()), notify.clone());
             std::thread::Builder::new()
                 .name("call-recording".into())
-                .spawn(move || record(rx, mixer, wav, &id, notify.as_ref()))
+                .spawn(move || record(rx, mixer, wav, feed, &id, notify.as_ref()))
                 .context("cannot start the recording thread")
         })();
         let thread = match started {
@@ -170,9 +248,34 @@ impl CallSession {
         }
         queue.unload_engine();
 
+        // After the unload: the turbo model must not load next to the accurate one.
+        let (mut live, mut finals) = (None, None);
+        if let Some(attach) = attach {
+            let (on_final, finals_rx) = channel();
+            match captions.start(opts.language.clone(), on_final) {
+                Ok((captioner, audio)) => {
+                    // Fails only if the recording thread is gone; stop reports that.
+                    attach.send(audio).ok();
+                    live = Some(captioner);
+                    finals = Some(finals_rx);
+                }
+                // The recording is what matters: it goes on without captions.
+                Err(e) => log::warn!("call {}: recording without live captions: {e:#}", meta.id),
+            }
+        }
+
         log::info!("call {}: recording, microphone {}", meta.id, if mic.is_some() { "on" } else { "off" });
         notify.status(&meta);
-        let session = Self { meta: meta.clone(), store, queue, notify, capture: Some(capture), thread: Some(thread) };
+        let session = Self {
+            meta: meta.clone(),
+            store,
+            queue,
+            notify,
+            capture: Some(capture),
+            thread: Some(thread),
+            captions: live,
+            _finals: finals,
+        };
         Ok((session, meta))
     }
 
@@ -193,6 +296,15 @@ impl CallSession {
             Some(thread) => thread.join().map_err(|_| anyhow!("the recording thread panicked")).and_then(|r| r),
             None => Err(anyhow!("the recording thread is missing")),
         };
+        // Before the queue goes on, so the turbo model is freed first.
+        if let Some(captions) = self.captions.take() {
+            let finals = captions.stop();
+            if !finals.is_empty() {
+                if let Err(e) = self.store.save_draft(&self.meta.id, &draft(&finals)) {
+                    log::warn!("call {}: could not save the live captions: {e:#}", self.meta.id);
+                }
+            }
+        }
         self.queue.release();
         let mut meta = self.meta.clone();
         match outcome {
@@ -227,7 +339,14 @@ impl Drop for CallSession {
 }
 
 /// Runs on the session thread until every sender is gone.
-fn record(rx: Receiver<Frame>, mut mixer: Mixer, mut wav: WavWriter, id: &str, notify: &dyn Notify) -> Result<f64> {
+fn record(
+    rx: Receiver<Frame>,
+    mut mixer: Mixer,
+    mut wav: WavWriter,
+    mut captions: CaptionFeed,
+    id: &str,
+    notify: &dyn Notify,
+) -> Result<f64> {
     // Keeps App Nap off for the whole call, as for a transcription.
     let _activity = crate::activity::Activity::begin("Recording a call");
     let started = Instant::now();
@@ -240,6 +359,9 @@ fn record(rx: Receiver<Frame>, mut mixer: Mixer, mut wav: WavWriter, id: &str, n
                     // The recording keeps what it has and goes on.
                     log::warn!("call {id}: {e}");
                 }
+                if let Frame::Audio { source: Stream::Call, samples } = &frame {
+                    captions.push(samples);
+                }
                 mixer.push(&frame);
                 let ready = mixer.take_ready();
                 if failed.is_none() && !ready.is_empty() {
@@ -249,7 +371,7 @@ fn record(rx: Receiver<Frame>, mut mixer: Mixer, mut wav: WavWriter, id: &str, n
                     }
                 }
             }
-            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Timeout) => captions.poll(),
             Err(RecvTimeoutError::Disconnected) => break,
         }
         let elapsed = started.elapsed().as_secs_f64();
@@ -258,11 +380,132 @@ fn record(rx: Receiver<Frame>, mut mixer: Mixer, mut wav: WavWriter, id: &str, n
             next_tick = elapsed.floor() + 1.0;
         }
     }
+    // Hands over what waited, in case the captioner started after the last frame.
+    captions.poll();
+    drop(captions);
     if let Some(e) = failed {
         return Err(e);
     }
     wav.write(&mixer.drain())?;
     wav.finish()
+}
+
+/// Hands the call stream to the live captioner, from the recording thread.
+/// Audio that comes before the captioner starts waits here, so caption
+/// times stay relative to the start of the recording.
+struct CaptionFeed {
+    /// Where the captioner's audio sender arrives; `None` once it did, or
+    /// when there will be no captions.
+    attach: Option<Receiver<SyncSender<Vec<f32>>>>,
+    tx: Option<SyncSender<Vec<f32>>>,
+    backlog: Vec<f32>,
+    /// Whether audio was already dropped (logged once).
+    dropped: bool,
+}
+
+impl CaptionFeed {
+    fn new(attach: Option<Receiver<SyncSender<Vec<f32>>>>) -> Self {
+        Self { attach, tx: None, backlog: Vec::new(), dropped: false }
+    }
+
+    fn push(&mut self, samples: &[f32]) {
+        self.poll();
+        if self.tx.is_some() {
+            self.send(samples.to_vec());
+        } else if self.attach.is_some() {
+            if self.backlog.len() + samples.len() > MAX_CAPTION_BACKLOG {
+                log::warn!("live captions did not start in time: the call goes on without them");
+                self.attach = None;
+                self.backlog = Vec::new();
+            } else {
+                self.backlog.extend_from_slice(samples);
+            }
+        }
+    }
+
+    /// Takes the captioner's sender if it has arrived, and sends it the backlog.
+    fn poll(&mut self) {
+        let Some(attach) = &self.attach else { return };
+        match attach.try_recv() {
+            Ok(tx) => {
+                self.attach = None;
+                self.tx = Some(tx);
+                let backlog = std::mem::take(&mut self.backlog);
+                if !backlog.is_empty() {
+                    self.send(backlog);
+                }
+            }
+            Err(TryRecvError::Empty) => {}
+            // The captioner could not start.
+            Err(TryRecvError::Disconnected) => {
+                self.attach = None;
+                self.backlog = Vec::new();
+            }
+        }
+    }
+
+    /// Never blocks: the recording must not wait for the captions.
+    fn send(&mut self, block: Vec<f32>) {
+        let Some(tx) = &self.tx else { return };
+        match tx.try_send(block) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                if !self.dropped {
+                    log::warn!("live captions fall behind: some call audio was not captioned");
+                    self.dropped = true;
+                }
+            }
+            Err(TrySendError::Disconnected(_)) => self.tx = None,
+        }
+    }
+}
+
+/// The live captions as a read-only draft: one paragraph per final, all
+/// from one speaker. The live path has no word times, so each final's words
+/// are spread evenly over it.
+fn draft(finals: &[Caption]) -> Transcript {
+    let paragraphs = finals
+        .iter()
+        .map(|c| Paragraph { speaker: 0, start: c.start, words: spread_words(c), skipped_until: None })
+        .collect();
+    Transcript {
+        language: main_language(finals),
+        duration: finals.last().map_or(0.0, |c| c.end),
+        speakers: 1,
+        paragraphs,
+    }
+}
+
+fn spread_words(c: &Caption) -> Vec<Word> {
+    let texts: Vec<&str> = c.text.split_whitespace().collect();
+    let step = (c.end - c.start) / texts.len().max(1) as f64;
+    texts
+        .into_iter()
+        .enumerate()
+        .map(|(i, text)| Word {
+            text: text.to_string(),
+            start: c.start + i as f64 * step,
+            end: c.start + (i + 1) as f64 * step,
+            prob: 1.0,
+            heard: None,
+        })
+        .collect()
+}
+
+/// The language of most finals; the earliest one wins a tie.
+fn main_language(finals: &[Caption]) -> String {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for c in finals {
+        *counts.entry(c.language.as_str()).or_default() += 1;
+    }
+    let mut best: Option<(&str, usize)> = None;
+    for c in finals {
+        let n = counts.get(c.language.as_str()).copied().unwrap_or(0);
+        if best.is_none_or(|(_, m)| n > m) {
+            best = Some((c.language.as_str(), n));
+        }
+    }
+    best.map(|(l, _)| l.to_string()).unwrap_or_default()
 }
 
 fn new_meta(id: String, audio_path: PathBuf, opts: &CallOptions, settings: &Settings) -> Meta {
@@ -408,7 +651,7 @@ mod tests {
 
         // Act: the flood outlasts the slow requeue and the frame queue
         let (session, _) =
-            CallSession::start_with(Arc::new(Silent), store, Arc::new(SlowQueue), &FloodCapture, options()).unwrap();
+            CallSession::start_with(Arc::new(Silent), store, Arc::new(SlowQueue), &FloodCapture, &NoCaptions, options()).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(1_000));
         let meta = session.stop().unwrap();
 
@@ -425,6 +668,7 @@ mod tests {
             temp_store(),
             Arc::new(FakeQueue::default()),
             &OneSecondCapture,
+            &NoCaptions,
             options(),
         )
         .unwrap();
@@ -441,7 +685,7 @@ mod tests {
         let before = store.list().unwrap().len();
 
         // Act
-        let result = CallSession::start_with(Arc::new(Silent), store.clone(), queue.clone(), &FailingCapture, options());
+        let result = CallSession::start_with(Arc::new(Silent), store.clone(), queue.clone(), &FailingCapture, &NoCaptions, options());
 
         // Assert
         let message = result.err().map(|e| e.to_string()).unwrap_or_default();
@@ -458,7 +702,7 @@ mod tests {
 
         // Act
         let (session, _) =
-            CallSession::start_with(Arc::new(Silent), store, queue.clone(), &OneSecondCapture, options()).unwrap();
+            CallSession::start_with(Arc::new(Silent), store, queue.clone(), &OneSecondCapture, &NoCaptions, options()).unwrap();
         let on_start = queue.0.lock().unwrap().clone();
         session.stop().unwrap();
 
@@ -479,6 +723,7 @@ mod tests {
             store.clone(),
             Arc::new(FakeQueue::default()),
             &OneSecondCapture,
+            &NoCaptions,
             options(),
         )
         .unwrap();
@@ -499,13 +744,145 @@ mod tests {
         // Arrange
         let queue = Arc::new(FakeQueue::default());
         let (session, _) =
-            CallSession::start_with(Arc::new(Silent), temp_store(), queue.clone(), &OneSecondCapture, options()).unwrap();
+            CallSession::start_with(Arc::new(Silent), temp_store(), queue.clone(), &OneSecondCapture, &NoCaptions, options()).unwrap();
 
         // Act
         drop(session);
 
         // Assert
         assert_eq!(queue.0.lock().unwrap().last(), Some(&"release"));
+    }
+
+    /// Captions are off in `options()`: never asked to start.
+    struct NoCaptions;
+    impl CaptionsFactory for NoCaptions {
+        fn start(&self, _: Option<String>, _: Sender<Caption>) -> Result<StartedCaptions> {
+            Err(anyhow!("captions are off"))
+        }
+    }
+
+    /// Keeps the audio it is sent and stops with the given finals.
+    struct FakeCaptions {
+        heard: Arc<Mutex<Vec<f32>>>,
+        finals: Vec<Caption>,
+        fail: bool,
+    }
+    struct FakeCaptioner {
+        rx: Receiver<Vec<f32>>,
+        heard: Arc<Mutex<Vec<f32>>>,
+        finals: Vec<Caption>,
+    }
+    impl CaptionsFactory for FakeCaptions {
+        fn start(&self, _: Option<String>, _: Sender<Caption>) -> Result<StartedCaptions> {
+            if self.fail {
+                return Err(anyhow!("the fast model is not downloaded"));
+            }
+            let (tx, rx) = sync_channel(FRAME_QUEUE);
+            Ok((Box::new(FakeCaptioner { rx, heard: self.heard.clone(), finals: self.finals.clone() }), tx))
+        }
+    }
+    impl Captions for FakeCaptioner {
+        fn stop(self: Box<Self>) -> Vec<Caption> {
+            self.heard.lock().unwrap().extend(self.rx.try_iter().flatten());
+            self.finals
+        }
+    }
+
+    fn captions_on() -> CallOptions {
+        CallOptions { record_mic: true, mic_id: Some("mic".into()), captions: true, ..options() }
+    }
+
+    fn final_caption(utterance: u64, start: f64, end: f64, text: &str) -> Caption {
+        Caption { utterance, start, end, text: text.into(), language: "en".into(), is_final: true }
+    }
+
+    /// One second of call audio at 0.1 and one of microphone at 0.2.
+    struct CallAndMicCapture;
+    impl CaptureFactory for CallAndMicCapture {
+        fn start(&self, _mic: Option<&str>, tx: SyncSender<Frame>) -> Result<Box<dyn Any + Send>> {
+            tx.send(Frame::Audio { source: Stream::Call, samples: vec![0.1; SAMPLE_RATE as usize] })?;
+            tx.send(Frame::Audio { source: Stream::Mic, samples: vec![0.2; SAMPLE_RATE as usize] })?;
+            Ok(Box::new(tx))
+        }
+    }
+
+    #[test]
+    fn should_send_only_the_call_stream_to_the_captions() {
+        // Arrange
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let captions = FakeCaptions { heard: heard.clone(), finals: Vec::new(), fail: false };
+
+        // Act
+        let (session, _) = CallSession::start_with(
+            Arc::new(Silent),
+            temp_store(),
+            Arc::new(FakeQueue::default()),
+            &CallAndMicCapture,
+            &captions,
+            captions_on(),
+        )
+        .unwrap();
+        session.stop().unwrap();
+
+        // Assert
+        let heard = heard.lock().unwrap();
+        assert_eq!(heard.len(), SAMPLE_RATE as usize);
+        assert!(heard.iter().all(|s| *s == 0.1), "microphone audio reached the captions");
+    }
+
+    #[test]
+    fn should_save_the_finals_as_the_draft_at_stop() {
+        // Arrange
+        let store = temp_store();
+        let finals = vec![final_caption(0, 1.0, 3.0, "Hello there everyone."), final_caption(2, 5.0, 6.0, "Welcome.")];
+        let captions = FakeCaptions { heard: Default::default(), finals, fail: false };
+
+        // Act
+        let (session, _) = CallSession::start_with(
+            Arc::new(Silent),
+            store.clone(),
+            Arc::new(FakeQueue::default()),
+            &OneSecondCapture,
+            &captions,
+            captions_on(),
+        )
+        .unwrap();
+        let meta = session.stop().unwrap();
+
+        // Assert
+        let draft = store.draft(&meta.id).unwrap().expect("a draft");
+        assert_eq!((draft.language.as_str(), draft.speakers, draft.paragraphs.len()), ("en", 1, 2));
+        let first = &draft.paragraphs[0];
+        assert_eq!((first.speaker, first.start), (0, 1.0));
+        let words: Vec<(&str, f64, f64)> = first.words.iter().map(|w| (w.text.as_str(), w.start, w.end)).collect();
+        let third = 2.0 / 3.0;
+        assert_eq!(words.len(), 3);
+        assert_eq!(words[0].0, "Hello");
+        assert!((words[1].1 - (1.0 + third)).abs() < 1e-9 && (words[2].2 - 3.0).abs() < 1e-9, "{words:?}");
+        assert_eq!(draft.paragraphs[1].words[0].text, "Welcome.");
+    }
+
+    #[test]
+    fn should_record_without_captions_when_they_cannot_start() {
+        // Arrange
+        let store = temp_store();
+        let captions = FakeCaptions { heard: Default::default(), finals: Vec::new(), fail: true };
+
+        // Act
+        let (session, _) = CallSession::start_with(
+            Arc::new(Silent),
+            store.clone(),
+            Arc::new(FakeQueue::default()),
+            &OneSecondCapture,
+            &captions,
+            captions_on(),
+        )
+        .unwrap();
+        let meta = session.stop().unwrap();
+
+        // Assert
+        assert_eq!((meta.status, meta.duration), (Status::Done, Some(1.0)));
+        assert!(store.draft(&meta.id).unwrap().is_none());
     }
 
     #[test]

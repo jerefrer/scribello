@@ -2,6 +2,7 @@
 //! optionally, the user's microphone.
 
 pub mod capture;
+pub mod live;
 mod mixer;
 mod segmenter;
 pub mod session;
