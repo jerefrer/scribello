@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{
     channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError, TrySendError,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -29,6 +30,7 @@ use crate::engine::assemble::Paragraph;
 use crate::engine::audio::SAMPLE_RATE;
 use crate::engine::models::{self, ModelId};
 use crate::engine::pipeline::Transcript;
+use crate::engine::translate::Translator;
 use crate::engine::types::Word;
 use crate::jobs::{JobOptions, Jobs};
 use crate::store::{Meta, Settings, Source, Status, Store};
@@ -42,6 +44,8 @@ const WAV_HEADER_LEN: u64 = 44;
 /// Call audio kept for the captioner until it starts: the queue settles
 /// within seconds; past two minutes the call goes on without captions.
 const MAX_CAPTION_BACKLOG: usize = 120 * SAMPLE_RATE as usize;
+/// How long stopping a call waits for the translations still queued.
+const TRANSLATION_DRAIN: Duration = Duration::from_secs(10);
 
 /// What the "record a call" sheet sends.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -81,6 +85,51 @@ pub trait QueueControl: Send + Sync {
 pub trait Notify: Send + Sync {
     fn status(&self, meta: &Meta);
     fn tick(&self, id: &str, elapsed: f64);
+    fn translation(&self, translation: &CaptionTranslation);
+}
+
+/// A translated final, sent to the interface as the `caption-translation` event.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptionTranslation {
+    pub utterance: u64,
+    pub text: String,
+    pub target: String,
+}
+
+/// English text to the target language.
+pub trait Translate: Send {
+    fn translate(&mut self, text: &str) -> Result<String>;
+}
+
+impl Translate for Translator {
+    fn translate(&mut self, text: &str) -> Result<String> {
+        Translator::translate(self, text)
+    }
+}
+
+/// Loads a translator; runs on the translation thread, since loading takes a while.
+pub type LoadTranslator = Box<dyn FnOnce() -> Result<Box<dyn Translate>> + Send>;
+
+pub trait TranslationFactory {
+    fn loader(&self, target: &str) -> LoadTranslator;
+}
+
+/// The installed Opus-MT model for the target.
+struct OpusTranslations {
+    models: PathBuf,
+}
+
+impl TranslationFactory for OpusTranslations {
+    fn loader(&self, target: &str) -> LoadTranslator {
+        let (models, target) = (self.models.clone(), target.to_string());
+        Box::new(move || {
+            if !models::translation_installed(&models, &target) {
+                bail!("the {target} translation model is not downloaded");
+            }
+            Ok(Box::new(Translator::load(&models::translation_dir(&models, &target))?) as Box<dyn Translate>)
+        })
+    }
 }
 
 /// Live captions of the call stream, once started.
@@ -159,6 +208,9 @@ impl Notify for AppHandle {
     fn tick(&self, id: &str, elapsed: f64) {
         self.emit("call-tick", Tick { id, elapsed }).ok();
     }
+    fn translation(&self, translation: &CaptionTranslation) {
+        self.emit("caption-translation", translation).ok();
+    }
 }
 
 pub struct CallSession {
@@ -171,8 +223,8 @@ pub struct CallSession {
     thread: Option<JoinHandle<Result<f64>>>,
     /// `None` when captions are off, or once stopped.
     captions: Option<Box<dyn Captions>>,
-    /// Final captions as they come, for the translation worker to take.
-    _finals: Option<Receiver<Caption>>,
+    /// `None` when translation is off, could not start, or once stopped.
+    translation: Option<TranslationWorker>,
 }
 
 impl CallSession {
@@ -190,7 +242,16 @@ impl CallSession {
             models: store.models_dir(),
             vad: app.path().resource_dir()?.join("resources/vad/silero_vad.onnx"),
         };
-        Self::start_with(Arc::new(app.clone()), store.clone(), Arc::new(jobs.clone()), &CpalCapture, &captions, opts)
+        let translations = OpusTranslations { models: store.models_dir() };
+        Self::start_with(
+            Arc::new(app.clone()),
+            store.clone(),
+            Arc::new(jobs.clone()),
+            &CpalCapture,
+            &captions,
+            &translations,
+            opts,
+        )
     }
 
     pub(crate) fn start_with(
@@ -199,6 +260,7 @@ impl CallSession {
         queue: Arc<dyn QueueControl>,
         factory: &dyn CaptureFactory,
         captions: &dyn CaptionsFactory,
+        translations: &dyn TranslationFactory,
         opts: CallOptions,
     ) -> Result<(Self, Meta)> {
         let mic = if opts.record_mic { opts.mic_id.clone() } else { None };
@@ -249,7 +311,7 @@ impl CallSession {
         queue.unload_engine();
 
         // After the unload: the turbo model must not load next to the accurate one.
-        let (mut live, mut finals) = (None, None);
+        let (mut live, mut translation) = (None, None);
         if let Some(attach) = attach {
             let (on_final, finals_rx) = channel();
             match captions.start(opts.language.clone(), on_final) {
@@ -257,7 +319,12 @@ impl CallSession {
                     // Fails only if the recording thread is gone; stop reports that.
                     attach.send(audio).ok();
                     live = Some(captioner);
-                    finals = Some(finals_rx);
+                    if let Some(target) = opts.translate_to.clone() {
+                        match TranslationWorker::spawn(finals_rx, translations, target, notify.clone()) {
+                            Ok(worker) => translation = Some(worker),
+                            Err(e) => log::warn!("call {}: no live translation: {e:#}", meta.id),
+                        }
+                    }
                 }
                 // The recording is what matters: it goes on without captions.
                 Err(e) => log::warn!("call {}: recording without live captions: {e:#}", meta.id),
@@ -274,7 +341,7 @@ impl CallSession {
             capture: Some(capture),
             thread: Some(thread),
             captions: live,
-            _finals: finals,
+            translation,
         };
         Ok((session, meta))
     }
@@ -305,6 +372,11 @@ impl CallSession {
                 }
             }
         }
+        // The captioner is gone, so every final is queued: the worker only
+        // has the rest of the queue to translate.
+        if let Some(worker) = self.translation.take() {
+            worker.finish(TRANSLATION_DRAIN);
+        }
         self.queue.release();
         let mut meta = self.meta.clone();
         match outcome {
@@ -334,6 +406,86 @@ impl Drop for CallSession {
     fn drop(&mut self) {
         if let Err(e) = self.finish() {
             log::error!("call {}: could not finish the recording: {e:#}", self.meta.id);
+        }
+    }
+}
+
+/// Translates the finals of the call as they come, off the recording and
+/// captioning threads. Source language: English only.
+struct TranslationWorker {
+    thread: JoinHandle<()>,
+    done: Receiver<()>,
+    /// Set when stopping gives up waiting: the worker leaves after the
+    /// sentence it is on.
+    abandon: Arc<AtomicBool>,
+}
+
+impl TranslationWorker {
+    /// The model loads on the worker's thread, so this returns at once. If it
+    /// cannot load, the call goes on untranslated and the reason is logged.
+    fn spawn(
+        finals: Receiver<Caption>,
+        factory: &dyn TranslationFactory,
+        target: String,
+        notify: Arc<dyn Notify>,
+    ) -> Result<Self> {
+        let (done_tx, done) = channel();
+        let abandon = Arc::new(AtomicBool::new(false));
+        let flag = abandon.clone();
+        let load = factory.loader(&target);
+        let thread = std::thread::Builder::new()
+            .name("call-translation".into())
+            .spawn(move || {
+                match load() {
+                    Ok(mut translator) => translate_finals(finals, translator.as_mut(), &target, notify.as_ref(), &flag),
+                    Err(e) => log::warn!("recording without live translation: {e:#}"),
+                }
+                done_tx.send(()).ok();
+            })
+            .context("cannot start the translation thread")?;
+        Ok(Self { thread, done, abandon })
+    }
+
+    /// Waits up to `limit` for the queued finals to be translated.
+    fn finish(self, limit: Duration) {
+        match self.done.recv_timeout(limit) {
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => {
+                if self.thread.join().is_err() {
+                    log::error!("live translation: the thread panicked");
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                log::warn!("live translation is not done after {limit:?}: stopping without the rest");
+                self.abandon.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+/// Translates each English final with text, in order, until every sender is
+/// gone or `abandon` is set. A failed sentence is logged and skipped.
+fn translate_finals(
+    finals: Receiver<Caption>,
+    translator: &mut dyn Translate,
+    target: &str,
+    notify: &dyn Notify,
+    abandon: &AtomicBool,
+) {
+    while !abandon.load(Ordering::Relaxed) {
+        let caption = match finals.recv_timeout(POLL) {
+            Ok(c) => c,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        let text = caption.text.trim();
+        if !caption.is_final || caption.language != "en" || text.is_empty() {
+            continue;
+        }
+        match translator.translate(text) {
+            Ok(translated) => {
+                notify.translation(&CaptionTranslation { utterance: caption.utterance, text: translated, target: target.into() })
+            }
+            Err(e) => log::warn!("live translation: utterance {} not translated: {e:#}", caption.utterance),
         }
     }
 }
@@ -574,6 +726,7 @@ mod tests {
     impl Notify for Silent {
         fn status(&self, _meta: &Meta) {}
         fn tick(&self, _id: &str, _elapsed: f64) {}
+        fn translation(&self, _translation: &CaptionTranslation) {}
     }
 
     /// Records the calls the session makes on the queue, in order.
@@ -651,7 +804,7 @@ mod tests {
 
         // Act: the flood outlasts the slow requeue and the frame queue
         let (session, _) =
-            CallSession::start_with(Arc::new(Silent), store, Arc::new(SlowQueue), &FloodCapture, &NoCaptions, options()).unwrap();
+            CallSession::start_with(Arc::new(Silent), store, Arc::new(SlowQueue), &FloodCapture, &NoCaptions, &NoTranslation, options()).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(1_000));
         let meta = session.stop().unwrap();
 
@@ -668,7 +821,7 @@ mod tests {
             temp_store(),
             Arc::new(FakeQueue::default()),
             &OneSecondCapture,
-            &NoCaptions,
+            &NoCaptions, &NoTranslation,
             options(),
         )
         .unwrap();
@@ -685,7 +838,7 @@ mod tests {
         let before = store.list().unwrap().len();
 
         // Act
-        let result = CallSession::start_with(Arc::new(Silent), store.clone(), queue.clone(), &FailingCapture, &NoCaptions, options());
+        let result = CallSession::start_with(Arc::new(Silent), store.clone(), queue.clone(), &FailingCapture, &NoCaptions, &NoTranslation, options());
 
         // Assert
         let message = result.err().map(|e| e.to_string()).unwrap_or_default();
@@ -702,7 +855,7 @@ mod tests {
 
         // Act
         let (session, _) =
-            CallSession::start_with(Arc::new(Silent), store, queue.clone(), &OneSecondCapture, &NoCaptions, options()).unwrap();
+            CallSession::start_with(Arc::new(Silent), store, queue.clone(), &OneSecondCapture, &NoCaptions, &NoTranslation, options()).unwrap();
         let on_start = queue.0.lock().unwrap().clone();
         session.stop().unwrap();
 
@@ -723,7 +876,7 @@ mod tests {
             store.clone(),
             Arc::new(FakeQueue::default()),
             &OneSecondCapture,
-            &NoCaptions,
+            &NoCaptions, &NoTranslation,
             options(),
         )
         .unwrap();
@@ -744,7 +897,7 @@ mod tests {
         // Arrange
         let queue = Arc::new(FakeQueue::default());
         let (session, _) =
-            CallSession::start_with(Arc::new(Silent), temp_store(), queue.clone(), &OneSecondCapture, &NoCaptions, options()).unwrap();
+            CallSession::start_with(Arc::new(Silent), temp_store(), queue.clone(), &OneSecondCapture, &NoCaptions, &NoTranslation, options()).unwrap();
 
         // Act
         drop(session);
@@ -773,9 +926,12 @@ mod tests {
         finals: Vec<Caption>,
     }
     impl CaptionsFactory for FakeCaptions {
-        fn start(&self, _: Option<String>, _: Sender<Caption>) -> Result<StartedCaptions> {
+        fn start(&self, _: Option<String>, on_final: Sender<Caption>) -> Result<StartedCaptions> {
             if self.fail {
                 return Err(anyhow!("the fast model is not downloaded"));
+            }
+            for c in &self.finals {
+                on_final.send(c.clone()).ok();
             }
             let (tx, rx) = sync_channel(FRAME_QUEUE);
             Ok((Box::new(FakeCaptioner { rx, heard: self.heard.clone(), finals: self.finals.clone() }), tx))
@@ -818,7 +974,7 @@ mod tests {
             temp_store(),
             Arc::new(FakeQueue::default()),
             &CallAndMicCapture,
-            &captions,
+            &captions, &NoTranslation,
             captions_on(),
         )
         .unwrap();
@@ -843,7 +999,7 @@ mod tests {
             store.clone(),
             Arc::new(FakeQueue::default()),
             &OneSecondCapture,
-            &captions,
+            &captions, &NoTranslation,
             captions_on(),
         )
         .unwrap();
@@ -874,7 +1030,7 @@ mod tests {
             store.clone(),
             Arc::new(FakeQueue::default()),
             &OneSecondCapture,
-            &captions,
+            &captions, &NoTranslation,
             captions_on(),
         )
         .unwrap();
@@ -883,6 +1039,166 @@ mod tests {
         // Assert
         assert_eq!((meta.status, meta.duration), (Status::Done, Some(1.0)));
         assert!(store.draft(&meta.id).unwrap().is_none());
+    }
+
+    /// Translation is off in `options()`: never asked to load.
+    struct NoTranslation;
+    impl TranslationFactory for NoTranslation {
+        fn loader(&self, _target: &str) -> LoadTranslator {
+            Box::new(|| Err(anyhow!("translation is off")))
+        }
+    }
+
+    /// Prefixes the target and keeps what it was asked.
+    struct FakeTranslator(Arc<Mutex<Vec<String>>>);
+    impl Translate for FakeTranslator {
+        fn translate(&mut self, text: &str) -> Result<String> {
+            self.0.lock().unwrap().push(text.to_string());
+            Ok(format!("fr:{text}"))
+        }
+    }
+
+    /// Keeps the translation events it is sent.
+    #[derive(Default)]
+    struct Recording(Mutex<Vec<CaptionTranslation>>);
+    impl Notify for Recording {
+        fn status(&self, _meta: &Meta) {}
+        fn tick(&self, _id: &str, _elapsed: f64) {}
+        fn translation(&self, translation: &CaptionTranslation) {
+            self.0.lock().unwrap().push(translation.clone());
+        }
+    }
+
+    fn send_all(captions: Vec<Caption>) -> Receiver<Caption> {
+        let (tx, rx) = channel();
+        for c in captions {
+            tx.send(c).unwrap();
+        }
+        rx
+    }
+
+    #[test]
+    fn skips_sentences_not_in_source_language() {
+        // Arrange
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let notify = Recording::default();
+        let mut spanish = final_caption(0, 0.0, 2.0, "Buenos dias a todos.");
+        spanish.language = "es".into();
+        let rx = send_all(vec![spanish]);
+
+        // Act
+        translate_finals(rx, &mut FakeTranslator(asked.clone()), "fr", &notify, &AtomicBool::new(false));
+
+        // Assert
+        assert!(notify.0.lock().unwrap().is_empty());
+        assert!(asked.lock().unwrap().is_empty(), "the translator was called for Spanish");
+    }
+
+    #[test]
+    fn translates_finals_in_order() {
+        // Arrange
+        let notify = Recording::default();
+        let rx = send_all(vec![
+            final_caption(3, 0.0, 1.0, "First."),
+            final_caption(5, 1.0, 2.0, "Second."),
+            final_caption(8, 2.0, 3.0, "Third."),
+        ]);
+
+        // Act
+        translate_finals(rx, &mut FakeTranslator(Default::default()), "fr", &notify, &AtomicBool::new(false));
+
+        // Assert
+        let got: Vec<(u64, String, String)> =
+            notify.0.lock().unwrap().iter().map(|t| (t.utterance, t.text.clone(), t.target.clone())).collect();
+        let fr = |n: u64, text: &str| (n, format!("fr:{text}"), "fr".to_string());
+        assert_eq!(got, vec![fr(3, "First."), fr(5, "Second."), fr(8, "Third.")]);
+    }
+
+    #[test]
+    fn skips_empty_finals_and_survives_a_failing_translation() {
+        // Arrange
+        struct FailsOnce(bool);
+        impl Translate for FailsOnce {
+            fn translate(&mut self, text: &str) -> Result<String> {
+                if !std::mem::replace(&mut self.0, true) {
+                    return Err(anyhow!("model error"));
+                }
+                Ok(text.to_uppercase())
+            }
+        }
+        let notify = Recording::default();
+        let rx = send_all(vec![
+            final_caption(0, 0.0, 1.0, "Lost."),
+            final_caption(1, 1.0, 2.0, "   "),
+            final_caption(2, 2.0, 3.0, "Kept."),
+        ]);
+
+        // Act
+        translate_finals(rx, &mut FailsOnce(false), "fr", &notify, &AtomicBool::new(false));
+
+        // Assert
+        let got: Vec<(u64, String)> = notify.0.lock().unwrap().iter().map(|t| (t.utterance, t.text.clone())).collect();
+        assert_eq!(got, vec![(2, "KEPT.".to_string())]);
+    }
+
+    /// Hands out a translator that records what it was asked.
+    struct FakeTranslation(Arc<Mutex<Vec<String>>>);
+    impl TranslationFactory for FakeTranslation {
+        fn loader(&self, target: &str) -> LoadTranslator {
+            assert_eq!(target, "fr");
+            let asked = self.0.clone();
+            Box::new(move || Ok(Box::new(FakeTranslator(asked)) as Box<dyn Translate>))
+        }
+    }
+
+    #[test]
+    fn translates_the_finals_of_a_call_before_stop_returns() {
+        // Arrange
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let notify = Arc::new(Recording::default());
+        let finals = vec![final_caption(0, 1.0, 3.0, "Hello there."), final_caption(2, 5.0, 6.0, "Welcome.")];
+        let captions = FakeCaptions { heard: Default::default(), finals, fail: false };
+        let opts = CallOptions { translate_to: Some("fr".into()), ..captions_on() };
+
+        // Act
+        let (session, _) = CallSession::start_with(
+            notify.clone(),
+            temp_store(),
+            Arc::new(FakeQueue::default()),
+            &OneSecondCapture,
+            &captions,
+            &FakeTranslation(asked.clone()),
+            opts,
+        )
+        .unwrap();
+        session.stop().unwrap();
+
+        // Assert
+        let texts: Vec<String> = notify.0.lock().unwrap().iter().map(|t| t.text.clone()).collect();
+        assert_eq!(texts, vec!["fr:Hello there.", "fr:Welcome."]);
+    }
+
+    #[test]
+    fn should_record_without_translation_when_the_model_cannot_load() {
+        // Arrange
+        let captions = FakeCaptions { heard: Default::default(), finals: vec![final_caption(0, 0.0, 1.0, "Hi.")], fail: false };
+        let opts = CallOptions { translate_to: Some("fr".into()), ..captions_on() };
+
+        // Act
+        let (session, _) = CallSession::start_with(
+            Arc::new(Silent),
+            temp_store(),
+            Arc::new(FakeQueue::default()),
+            &OneSecondCapture,
+            &captions,
+            &NoTranslation,
+            opts,
+        )
+        .unwrap();
+        let meta = session.stop().unwrap();
+
+        // Assert
+        assert_eq!(meta.status, Status::Done);
     }
 
     #[test]
