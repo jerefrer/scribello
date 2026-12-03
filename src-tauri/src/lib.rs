@@ -94,6 +94,19 @@ fn cancel_transcription(state: State<AppState>, id: String) -> CmdResult<()> {
     state.jobs.cancel(&id).map_err(err)
 }
 
+/// The full transcription of a recorded call, in its own entry.
+#[tauri::command]
+fn transcribe_entry(state: State<AppState>, id: String, options: JobOptions) -> CmdResult<Meta> {
+    if is_recording(&state, &id)? {
+        return Err("This call is still being recorded. Stop it before transcribing it.".into());
+    }
+    state.jobs.transcribe(&id, options).map_err(err)
+}
+
+fn is_recording(state: &AppState, id: &str) -> CmdResult<bool> {
+    Ok(state.call.lock().map_err(err)?.as_ref().is_some_and(|c| c.id() == id))
+}
+
 #[tauri::command]
 fn retry_transcription(state: State<AppState>, id: String) -> CmdResult<Meta> {
     state.jobs.retry(&id).map_err(err)
@@ -101,7 +114,7 @@ fn retry_transcription(state: State<AppState>, id: String) -> CmdResult<Meta> {
 
 #[tauri::command]
 fn delete_transcript(state: State<AppState>, id: String) -> CmdResult<()> {
-    if state.call.lock().map_err(err)?.as_ref().is_some_and(|c| c.id() == id) {
+    if is_recording(&state, &id)? {
         return Err("This call is still being recorded. Stop it before deleting it.".into());
     }
     state.jobs.cancel(&id).ok();
@@ -343,6 +356,45 @@ fn float_over_full_screen(window: &tauri::WebviewWindow) {
     ns_window.setLevel(NSStatusWindowLevel);
 }
 
+/// Id of the app menu's own Quit item, which replaces the predefined one.
+const QUIT_MENU_ID: &str = "quit";
+
+/// The default menu, with a Quit that asks first while a call is recorded:
+/// the predefined Quit exits at once.
+#[cfg(target_os = "macos")]
+fn menu_with_safe_quit(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem, MenuItemKind};
+    let menu = Menu::default(app)?;
+    if let Some(MenuItemKind::Submenu(app_menu)) = menu.items()?.into_iter().next() {
+        // The default app menu ends with the predefined Quit.
+        if let Some(MenuItemKind::Predefined(_)) = app_menu.items()?.last() {
+            app_menu.remove_at(app_menu.items()?.len() - 1)?;
+        }
+        let label = format!("Quit {}", app.package_info().name);
+        app_menu.append(&MenuItem::with_id(app, QUIT_MENU_ID, label, true, Some("CmdOrCtrl+Q"))?)?;
+    }
+    Ok(menu)
+}
+
+fn call_running(app: &AppHandle) -> bool {
+    app.try_state::<AppState>().is_some_and(|s| s.call.lock().map(|c| c.is_some()).unwrap_or(false))
+}
+
+/// Quits at once, unless a call is being recorded: then the main window asks
+/// first (`quit-requested`), and stops the call and exits if confirmed.
+fn request_quit(app: &AppHandle) {
+    if !call_running(app) {
+        app.exit(0);
+        return;
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        main.unminimize().ok();
+        main.show().ok();
+        main.set_focus().ok();
+    }
+    app.emit_to("main", "quit-requested", ()).ok();
+}
+
 /// "Save the audio as…": a copy, the entry keeps its own.
 #[tauri::command]
 fn save_call_audio(state: State<AppState>, id: String, to: PathBuf) -> CmdResult<()> {
@@ -459,7 +511,23 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .on_menu_event(|app, event| {
+            if event.id() == QUIT_MENU_ID {
+                request_quit(app);
+            }
+        })
+        // Closing the main window while a call is recorded asks first, as Quit does.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && call_running(window.app_handle()) {
+                    api.prevent_close();
+                    window.app_handle().emit_to("main", "quit-requested", ()).ok();
+                }
+            }
+        })
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.set_menu(menu_with_safe_quit(app.handle())?)?;
             log::info!("Scribello {} started on {}", app.package_info().version, std::env::consts::OS);
             let data = app.path().app_data_dir()?;
             if let Err(e) = store::migrate_legacy_data(&data) {
@@ -478,6 +546,7 @@ pub fn run() {
             list_transcripts,
             get_transcript,
             start_transcription,
+            transcribe_entry,
             cancel_transcription,
             retry_transcription,
             delete_transcript,

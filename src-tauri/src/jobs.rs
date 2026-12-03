@@ -147,6 +147,14 @@ impl Jobs {
         Ok(meta)
     }
 
+    /// Queues an entry already in the library (a recorded call) with `options`.
+    pub fn transcribe(&self, id: &str, options: JobOptions) -> Result<Meta> {
+        let mut meta = self.store.meta(id)?;
+        meta.options = options;
+        self.store.save_meta(&meta)?;
+        self.retry(id)
+    }
+
     pub fn retry(&self, id: &str) -> Result<Meta> {
         let mut meta = self.store.meta(id)?;
         meta.status = Status::Queued;
