@@ -137,14 +137,9 @@ impl CallSession {
         // no entry, and the queue goes on.
         let capture = factory.start(mic.as_deref(), tx)?;
 
-        // Held before the cancel, or the worker would start the next queued
-        // job as soon as the running one returns.
-        queue.hold();
-        if let Err(e) = queue.requeue_current() {
-            log::warn!("could not put the running transcription back in the queue: {e:#}");
-        }
-        queue.unload_engine();
-
+        // The recording thread reads frames before the queue is touched:
+        // cancelling a job can take seconds, and frames left unread meanwhile
+        // would be dropped per stream, putting call and mic out of step.
         let id = uuid::Uuid::new_v4().to_string();
         let dir = store.entry_dir(&id);
         let meta = new_meta(id.clone(), dir.join("call.wav"), &opts, &store.settings());
@@ -162,15 +157,28 @@ impl CallSession {
             Ok(thread) => thread,
             Err(e) => {
                 drop(capture);
-                queue.release();
                 std::fs::remove_dir_all(&dir).ok();
                 return Err(e);
             }
         };
+
+        // Held before the cancel, or the worker would start the next queued
+        // job as soon as the running one returns.
+        queue.hold();
+        if let Err(e) = queue.requeue_current() {
+            log::warn!("could not put the running transcription back in the queue: {e:#}");
+        }
+        queue.unload_engine();
+
         log::info!("call {}: recording, microphone {}", meta.id, if mic.is_some() { "on" } else { "off" });
         notify.status(&meta);
         let session = Self { meta: meta.clone(), store, queue, notify, capture: Some(capture), thread: Some(thread) };
         Ok((session, meta))
+    }
+
+    /// The entry being recorded.
+    pub fn id(&self) -> &str {
+        &self.meta.id
     }
 
     /// Stops the streams, finishes `call.wav` and lets the queue go on.
@@ -359,6 +367,70 @@ mod tests {
             tx.send(Frame::Audio { source: Stream::Call, samples: vec![0.1; SAMPLE_RATE as usize] })?;
             Ok(Box::new(tx))
         }
+    }
+
+    /// A requeue that takes as long as cancelling a job mid-load can.
+    #[derive(Default)]
+    struct SlowQueue;
+    impl QueueControl for SlowQueue {
+        fn requeue_current(&self) -> Result<Option<String>> {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            Ok(None)
+        }
+        fn unload_engine(&self) {}
+        fn hold(&self) {}
+        fn release(&self) {}
+    }
+
+    const FLOOD_FRAMES: usize = 2 * FRAME_QUEUE;
+    const FLOOD_LEN: usize = 160;
+
+    /// Delivers frames from its own thread the way the audio callbacks do:
+    /// `try_send`, a frame that finds the queue full is lost.
+    struct FloodCapture;
+    impl CaptureFactory for FloodCapture {
+        fn start(&self, _mic: Option<&str>, tx: SyncSender<Frame>) -> Result<Box<dyn Any + Send>> {
+            let sender = std::thread::spawn(move || {
+                for _ in 0..FLOOD_FRAMES {
+                    let frame = Frame::Audio { source: Stream::Call, samples: vec![0.1; FLOOD_LEN] };
+                    tx.try_send(frame).ok();
+                    std::thread::sleep(std::time::Duration::from_micros(100));
+                }
+            });
+            Ok(Box::new(sender))
+        }
+    }
+
+    #[test]
+    fn should_keep_every_sample_while_the_queue_settles_at_start() {
+        // Arrange
+        let store = temp_store();
+
+        // Act: the flood outlasts the slow requeue and the frame queue
+        let (session, _) =
+            CallSession::start_with(Arc::new(Silent), store, Arc::new(SlowQueue), &FloodCapture, options()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1_000));
+        let meta = session.stop().unwrap();
+
+        // Assert
+        let samples = crate::engine::audio::load_mono_16k(&meta.audio_path, |_| {}, || false).unwrap();
+        assert_eq!(samples.len(), FLOOD_FRAMES * FLOOD_LEN);
+    }
+
+    #[test]
+    fn should_expose_the_id_of_the_entry_being_recorded() {
+        // Arrange + Act
+        let (session, meta) = CallSession::start_with(
+            Arc::new(Silent),
+            temp_store(),
+            Arc::new(FakeQueue::default()),
+            &OneSecondCapture,
+            options(),
+        )
+        .unwrap();
+
+        // Assert
+        assert_eq!(session.id(), meta.id);
     }
 
     #[test]

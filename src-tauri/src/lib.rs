@@ -101,6 +101,9 @@ fn retry_transcription(state: State<AppState>, id: String) -> CmdResult<Meta> {
 
 #[tauri::command]
 fn delete_transcript(state: State<AppState>, id: String) -> CmdResult<()> {
+    if state.call.lock().map_err(err)?.as_ref().is_some_and(|c| c.id() == id) {
+        return Err("This call is still being recorded. Stop it before deleting it.".into());
+    }
     state.jobs.cancel(&id).ok();
     state.store.delete(&id).map_err(err)
 }
