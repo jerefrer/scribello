@@ -87,7 +87,8 @@ interface AppState {
   setRecordSheetOpen: (open: boolean) => void;
   /** Starts recording; throws the backend's message if it cannot. */
   startCall: (options: CallOptions, languages: string[]) => Promise<void>;
-  stopCall: () => Promise<void>;
+  /** False if the call could not be stopped; `callFailure` then says why. */
+  stopCall: () => Promise<boolean>;
   pendingCall: PendingCall | null;
   setPendingCall: (p: PendingCall | null) => void;
   callFailure: CallFailure | null;
@@ -252,9 +253,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       // The entry's new status arrives as an event, which opens what follows.
       await api.stopCall();
+      return true;
     } catch (e) {
       uiLog.error(`stop call failed: ${String(e)}`);
       setCallFailure({ message: String(e) });
+      return false;
     }
   }, []);
 

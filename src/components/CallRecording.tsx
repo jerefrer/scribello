@@ -131,7 +131,13 @@ export function QuitGuard() {
   if (!asking) return null;
   const quit = async () => {
     setQuitting(true);
-    if (recording) await stopCall();
+    // A failed stop keeps the app open, with the failure sheet: quitting
+    // anyway could cut the recording.
+    if (recording && !(await stopCall())) {
+      setQuitting(false);
+      setAsking(false);
+      return;
+    }
     try {
       await exit(0);
     } catch (e) {
