@@ -73,14 +73,16 @@ function Captions({
 }: {
   lines: Line[];
   elapsed: number;
-  /** Language the captions are translated into, as the events say; else the settings. */
+  /** Language the captions are translated into, as the events say; null until the first translation. */
   target: string | null;
   initial: CallSettings;
 }) {
   const { t } = useI18n();
   const [calls, setCalls] = useState(initial);
   const [stopping, setStopping] = useState(false);
-  const code = (target ?? calls.translateTo)?.toUpperCase() ?? null;
+  // From the events, not the settings: the call may run untranslated (model
+  // not downloaded, or a language other than English), and then no toggle.
+  const code = target?.toUpperCase() ?? null;
 
   const change = useCallback((patch: Partial<CallSettings>) => {
     setCalls((c) => ({ ...c, ...patch }));

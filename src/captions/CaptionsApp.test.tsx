@@ -125,12 +125,27 @@ describe("CaptionsApp", () => {
   });
 
   it("should label the toggle with the upper-cased target code and speak French when the interface is French", async () => {
-    // Arrange + Act
+    // Arrange
     await renderWith(calls({ translateTo: "de", showTranslation: false }), "fr");
+    say(1, "Hello everyone.");
+
+    // Act
+    act(() => listeners.translation?.({ utterance: 1, text: "Hallo zusammen.", target: "de" }));
 
     // Assert
     const toggle = screen.getByRole("button", { name: "Afficher la traduction (DE)" });
     expect(toggle.textContent).toBe("DE");
+  });
+
+  it("should not offer the translation toggle when the call is not translated", async () => {
+    // Arrange: the settings ask for French, but no translation comes
+    await renderWith(calls({ translateTo: "fr" }));
+
+    // Act
+    say(1, "Hello everyone.");
+
+    // Assert
+    expect(screen.queryByRole("button", { name: "Hide the translation (FR)" })).toBeNull();
   });
 
   it("should keep the text size at 36 px at most", async () => {
