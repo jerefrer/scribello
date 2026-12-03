@@ -100,8 +100,9 @@ list, ready to be transcribed in full like any other file.
   kept next to the recording, read-only, until you transcribe it in full.
 - **Live translation** goes from English into French, Spanish, German, Italian,
   Portuguese, Dutch or Russian. English is the only source language.
-  Translation models are downloaded on demand, one language at a time, and
-  then work offline.
+  Translation models will be downloaded on demand, one language at a time, and
+  then work offline, once the project publishes them. They are not published
+  yet: until then, live translation is unavailable.
 - **macOS 14.6 or later** is needed to record a call (the rest of the app still
   runs on macOS 12).
 - **Windows** is supported through the system's loopback capture. It has not
