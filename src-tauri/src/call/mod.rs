@@ -3,6 +3,7 @@
 
 pub mod capture;
 mod mixer;
+mod segmenter;
 pub mod session;
 mod wav;
 
