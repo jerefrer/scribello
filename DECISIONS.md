@@ -142,3 +142,12 @@
 **Revisit if:** GitHub release downloads prove unreliable for users, or the models are updated often.
 
 ---
+
+## 2026-12-03 — Captions window: macOS private API and one raw AppKit call
+**Chosen:** The captions window is a second Tauri webview window (`captions.html`), transparent, borderless, always on top, on all workspaces. Tauri's `macos-private-api` feature (`app.macOSPrivateApi`) is on so its webview can draw a see-through background. One `unsafe` function (`float_over_full_screen` in `src-tauri/src/lib.rs`) adds `NSWindowCollectionBehavior::FullScreenAuxiliary` (with `CanJoinAllSpaces`) and sets `NSStatusWindowLevel` on the window's `NSWindow`, through `objc2-app-kit`, which tao already uses.
+**Alternatives:** An opaque dark window (no private API); tao's `visible_on_all_workspaces` alone; an `NSPanel` with a non-activating style; switching the app's activation policy while a call runs (what Electron does for `visibleOnFullScreen`); a Tauri plugin for panels.
+**Why:** Neither Tauri nor tao 0.37 exposes `FullScreenAuxiliary`: tao's `set_visible_on_all_workspaces` only adds `CanJoinAllSpaces`, and without `FullScreenAuxiliary` AppKit keeps the window out of another app's full-screen space, where a full-screen Zoom lives. The status level keeps the captions above Zoom's own floating controls. The private API is only a problem for Mac App Store review, which Scribello does not go through. Owner's dispatch ruling for this task: try Tauri/tao first, then allow the minimum `unsafe`, isolated and flagged for review.
+**Trade-offs:** One `unsafe` block to review. If AppKit still keeps a regular app's window out of full-screen spaces on some macOS version, the next step is an `NSPanel` or an activation-policy switch, both more intrusive. The default positions exist twice (Rust for opening, TypeScript for switching shape) and must be kept in step.
+**Revisit if:** The manual check shows the bar missing over a full-screen app, or Tauri/tao gains a full-screen auxiliary option.
+
+---

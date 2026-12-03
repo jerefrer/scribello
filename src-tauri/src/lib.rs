@@ -12,13 +12,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 use call::capture::MicInfo;
 use call::session::{CallOptions, CallSession};
 use engine::models::{self, ModelId, Quality};
 use jobs::{JobOptions, Jobs};
-use store::{Glossary, Meta, Settings, Store};
+use store::{CallSettings, CaptionShape, Glossary, Meta, Settings, Store, WindowRect};
 
 pub struct AppState {
     store: Arc<Store>,
@@ -209,6 +209,128 @@ async fn stop_call(state: State<'_, AppState>) -> CmdResult<Meta> {
     session.stop().map_err(|e| format!("{e:#}"))
 }
 
+/// Label of the live captions window (captions.html).
+const CAPTIONS_WINDOW: &str = "captions";
+
+/// Opens the live captions window where it was last left, or where its shape
+/// opens by default on the main screen. Called by the call session.
+pub(crate) fn open_captions_window(app: &AppHandle, calls: &CallSettings) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window(CAPTIONS_WINDOW) {
+        return window.show();
+    }
+    let monitors: Vec<WindowRect> = app.available_monitors()?.iter().map(logical_work_area).collect();
+    let main = app.primary_monitor()?.map(|m| logical_work_area(&m)).or_else(|| monitors.first().copied());
+    let rect = captions_rect(calls, main, &monitors);
+    let window = WebviewWindowBuilder::new(app, CAPTIONS_WINDOW, WebviewUrl::App("captions.html".into()))
+        .title("Scribello")
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .skip_taskbar(true)
+        .resizable(true)
+        // Opening must not take the keyboard away from the call.
+        .focused(false)
+        .accept_first_mouse(true)
+        .min_inner_size(240.0, 90.0)
+        .inner_size(rect.width, rect.height)
+        .position(rect.x, rect.y)
+        .build()?;
+    #[cfg(target_os = "macos")]
+    {
+        let floating = window.clone();
+        window.run_on_main_thread(move || float_over_full_screen(&floating))?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
+    Ok(())
+}
+
+/// Closes the live captions window, if open. Called by the call session.
+pub(crate) fn close_captions_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(CAPTIONS_WINDOW) {
+        if let Err(e) = window.destroy() {
+            log::warn!("could not close the captions window: {e}");
+        }
+    }
+}
+
+/// A monitor's work area (without menu bar and Dock), in logical pixels.
+fn logical_work_area(monitor: &tauri::Monitor) -> WindowRect {
+    let (area, scale) = (monitor.work_area(), monitor.scale_factor());
+    WindowRect {
+        x: f64::from(area.position.x) / scale,
+        y: f64::from(area.position.y) / scale,
+        width: f64::from(area.size.width) / scale,
+        height: f64::from(area.size.height) / scale,
+    }
+}
+
+/// Where the captions window opens: where it was left if that is still on a
+/// screen (a monitor may have been unplugged), else the shape's default place.
+fn captions_rect(calls: &CallSettings, main: Option<WindowRect>, monitors: &[WindowRect]) -> WindowRect {
+    if let Some(saved) = calls.window.filter(|w| monitors.iter().any(|m| overlaps(w, m))) {
+        return saved;
+    }
+    // No screen reported at all: a plausible laptop work area.
+    let area = main.unwrap_or(WindowRect { x: 0.0, y: 25.0, width: 1440.0, height: 875.0 });
+    default_captions_rect(calls.shape, area)
+}
+
+fn overlaps(a: &WindowRect, b: &WindowRect) -> bool {
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
+
+/// Each shape's default place on a work area, in logical pixels. Mirrors
+/// `defaultRect` in src/captions/captionsState.ts, which the window uses when
+/// its shape is switched.
+fn default_captions_rect(shape: CaptionShape, area: WindowRect) -> WindowRect {
+    const MARGIN: f64 = 24.0;
+    match shape {
+        CaptionShape::Panel => {
+            let (width, height) = (340.0, 420.0);
+            WindowRect { x: area.x + area.width - width - MARGIN, y: area.y + MARGIN, width, height }
+        }
+        CaptionShape::Bar => {
+            let (width, height, above_bottom) = (f64::min(900.0, area.width - 2.0 * MARGIN), 140.0, 120.0);
+            WindowRect { x: area.x + (area.width - width) / 2.0, y: area.y + area.height - above_bottom - height, width, height }
+        }
+    }
+}
+
+/// Lets the captions window show over another app's full-screen space (a
+/// full-screen Zoom) and above that app's own floating windows.
+///
+/// tao's `visible_on_all_workspaces` only adds `CanJoinAllSpaces`; a window
+/// also needs `FullScreenAuxiliary` to be allowed into a full-screen space,
+/// and neither Tauri nor tao exposes it. Must run on the main thread.
+#[cfg(target_os = "macos")]
+fn float_over_full_screen(window: &tauri::WebviewWindow) {
+    use objc2_app_kit::{NSStatusWindowLevel, NSWindow, NSWindowCollectionBehavior};
+    let ptr = match window.ns_window() {
+        Ok(ptr) if !ptr.is_null() => ptr,
+        Ok(_) => return,
+        Err(e) => {
+            log::warn!("captions window: no native window: {e}");
+            return;
+        }
+    };
+    // SAFETY: `ns_window` returns the window's live `NSWindow` (checked non-null
+    // above). We are on the main thread (callers go through
+    // `run_on_main_thread`), where AppKit requires these calls, and where the
+    // window is also destroyed, so it cannot be freed while this runs. The
+    // reference does not outlive this function.
+    let ns_window: &NSWindow = unsafe { &*ptr.cast::<NSWindow>() };
+    let behavior = ns_window.collectionBehavior()
+        | NSWindowCollectionBehavior::CanJoinAllSpaces
+        | NSWindowCollectionBehavior::FullScreenAuxiliary;
+    ns_window.setCollectionBehavior(behavior);
+    // Status level: above the call app's floating windows (Zoom's meeting
+    // controls float), still below menus and system alerts.
+    ns_window.setLevel(NSStatusWindowLevel);
+}
+
 /// "Save the audio as…": a copy, the entry keeps its own.
 #[tauri::command]
 fn save_call_audio(state: State<AppState>, id: String, to: PathBuf) -> CmdResult<()> {
@@ -384,4 +506,46 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LAPTOP: WindowRect = WindowRect { x: 0.0, y: 25.0, width: 1440.0, height: 875.0 };
+
+    #[test]
+    fn should_centre_the_bar_120_px_above_the_bottom_of_the_main_screen() {
+        let rect = default_captions_rect(CaptionShape::Bar, LAPTOP);
+        assert_eq!(rect, WindowRect { x: 270.0, y: 25.0 + 875.0 - 120.0 - 140.0, width: 900.0, height: 140.0 });
+    }
+
+    #[test]
+    fn should_put_the_panel_at_the_top_right_of_the_main_screen() {
+        let rect = default_captions_rect(CaptionShape::Panel, LAPTOP);
+        assert_eq!(rect, WindowRect { x: 1440.0 - 340.0 - 24.0, y: 49.0, width: 340.0, height: 420.0 });
+    }
+
+    #[test]
+    fn should_reopen_the_captions_where_they_were_left() {
+        // Arrange
+        let saved = WindowRect { x: 100.0, y: 600.0, width: 700.0, height: 120.0 };
+        let calls = CallSettings { window: Some(saved), ..CallSettings::default() };
+
+        // Act + Assert
+        assert_eq!(captions_rect(&calls, Some(LAPTOP), &[LAPTOP]), saved);
+    }
+
+    #[test]
+    fn should_place_the_captions_by_default_when_their_screen_is_gone() {
+        // Arrange: left on an external screen to the right, now unplugged
+        let saved = WindowRect { x: 2000.0, y: 600.0, width: 700.0, height: 120.0 };
+        let calls = CallSettings { window: Some(saved), shape: CaptionShape::Panel, ..CallSettings::default() };
+
+        // Act
+        let rect = captions_rect(&calls, Some(LAPTOP), &[LAPTOP]);
+
+        // Assert
+        assert_eq!(rect, default_captions_rect(CaptionShape::Panel, LAPTOP));
+    }
 }

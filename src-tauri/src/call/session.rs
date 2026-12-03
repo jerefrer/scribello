@@ -33,7 +33,7 @@ use crate::engine::pipeline::Transcript;
 use crate::engine::translate::Translator;
 use crate::engine::types::Word;
 use crate::jobs::{JobOptions, Jobs};
-use crate::store::{Meta, Settings, Source, Status, Store};
+use crate::store::{CallSettings, Meta, Settings, Source, Status, Store};
 
 /// Frames waiting for the session thread: about 10 s of audio at typical
 /// buffer sizes, room for the queue to settle at start.
@@ -86,6 +86,9 @@ pub trait Notify: Send + Sync {
     fn status(&self, meta: &Meta);
     fn tick(&self, id: &str, elapsed: f64);
     fn translation(&self, translation: &CaptionTranslation);
+    /// Shows the live captions window, placed as `calls` last left it.
+    fn open_captions(&self, calls: &CallSettings);
+    fn close_captions(&self);
 }
 
 /// A translated final, sent to the interface as the `caption-translation` event.
@@ -211,6 +214,15 @@ impl Notify for AppHandle {
     fn translation(&self, translation: &CaptionTranslation) {
         self.emit("caption-translation", translation).ok();
     }
+    fn open_captions(&self, calls: &CallSettings) {
+        // The call goes on without the window; its captions are still saved.
+        if let Err(e) = crate::open_captions_window(self, calls) {
+            log::warn!("could not open the captions window: {e}");
+        }
+    }
+    fn close_captions(&self) {
+        crate::close_captions_window(self);
+    }
 }
 
 pub struct CallSession {
@@ -225,6 +237,8 @@ pub struct CallSession {
     captions: Option<Box<dyn Captions>>,
     /// `None` when translation is off, could not start, or once stopped.
     translation: Option<TranslationWorker>,
+    /// Whether the captions window was opened and is still to be closed.
+    captions_window: bool,
 }
 
 impl CallSession {
@@ -335,6 +349,12 @@ impl CallSession {
         }
 
         log::info!("call {}: recording, microphone {}", meta.id, if mic.is_some() { "on" } else { "off" });
+        // Last, so no failure can leave it open: from here the session owns it.
+        // Only with captions running: without them the window would stay empty.
+        let captions_window = live.is_some();
+        if captions_window {
+            notify.open_captions(&store.settings().calls);
+        }
         notify.status(&meta);
         let session = Self {
             meta: meta.clone(),
@@ -345,6 +365,7 @@ impl CallSession {
             thread: Some(thread),
             captions: live,
             translation,
+            captions_window,
         };
         Ok((session, meta))
     }
@@ -361,6 +382,10 @@ impl CallSession {
 
     fn finish(&mut self) -> Result<Meta> {
         let Some(capture) = self.capture.take() else { return Ok(self.meta.clone()) };
+        // First: Stop should take the window away at once, not after the drain.
+        if std::mem::take(&mut self.captions_window) {
+            self.notify.close_captions();
+        }
         drop(capture);
         let outcome = match self.thread.take() {
             Some(thread) => thread.join().map_err(|_| anyhow!("the recording thread panicked")).and_then(|r| r),
@@ -731,6 +756,8 @@ mod tests {
         fn status(&self, _meta: &Meta) {}
         fn tick(&self, _id: &str, _elapsed: f64) {}
         fn translation(&self, _translation: &CaptionTranslation) {}
+        fn open_captions(&self, _calls: &CallSettings) {}
+        fn close_captions(&self) {}
     }
 
     /// Records the calls the session makes on the queue, in order.
@@ -1071,6 +1098,96 @@ mod tests {
         fn translation(&self, translation: &CaptionTranslation) {
             self.0.lock().unwrap().push(translation.clone());
         }
+        fn open_captions(&self, _calls: &CallSettings) {}
+        fn close_captions(&self) {}
+    }
+
+    /// Keeps what the session asked of the captions window, in order.
+    #[derive(Default)]
+    struct WindowCalls(Mutex<Vec<&'static str>>);
+    impl Notify for WindowCalls {
+        fn status(&self, _meta: &Meta) {}
+        fn tick(&self, _id: &str, _elapsed: f64) {}
+        fn translation(&self, _translation: &CaptionTranslation) {}
+        fn open_captions(&self, _calls: &CallSettings) {
+            self.0.lock().unwrap().push("open");
+        }
+        fn close_captions(&self) {
+            self.0.lock().unwrap().push("close");
+        }
+    }
+
+    #[test]
+    fn should_open_the_captions_window_at_start_and_close_it_at_stop() {
+        // Arrange
+        let notify = Arc::new(WindowCalls::default());
+        let captions = FakeCaptions { heard: Default::default(), finals: Vec::new(), fail: false };
+
+        // Act
+        let (session, _) = CallSession::start_with(
+            notify.clone(),
+            temp_store(),
+            Arc::new(FakeQueue::default()),
+            &OneSecondCapture,
+            &captions,
+            &NoTranslation,
+            captions_on(),
+        )
+        .unwrap();
+        let on_start = notify.0.lock().unwrap().clone();
+        session.stop().unwrap();
+
+        // Assert
+        assert_eq!(on_start, vec!["open"]);
+        assert_eq!(*notify.0.lock().unwrap(), vec!["open", "close"]);
+    }
+
+    #[test]
+    fn should_close_the_captions_window_when_a_session_is_dropped_without_stop() {
+        // Arrange
+        let notify = Arc::new(WindowCalls::default());
+        let captions = FakeCaptions { heard: Default::default(), finals: Vec::new(), fail: false };
+        let (session, _) = CallSession::start_with(
+            notify.clone(),
+            temp_store(),
+            Arc::new(FakeQueue::default()),
+            &OneSecondCapture,
+            &captions,
+            &NoTranslation,
+            captions_on(),
+        )
+        .unwrap();
+
+        // Act
+        drop(session);
+
+        // Assert
+        assert_eq!(*notify.0.lock().unwrap(), vec!["open", "close"]);
+    }
+
+    #[test]
+    fn should_not_open_the_captions_window_without_captions() {
+        // Arrange
+        let notify = Arc::new(WindowCalls::default());
+        let failing = FakeCaptions { heard: Default::default(), finals: Vec::new(), fail: true };
+
+        // Act: captions off, then captions on but unable to start
+        for (captions, opts) in [(&NoCaptions as &dyn CaptionsFactory, options()), (&failing, captions_on())] {
+            let (session, _) = CallSession::start_with(
+                notify.clone(),
+                temp_store(),
+                Arc::new(FakeQueue::default()),
+                &OneSecondCapture,
+                captions,
+                &NoTranslation,
+                opts,
+            )
+            .unwrap();
+            session.stop().unwrap();
+        }
+
+        // Assert
+        assert!(notify.0.lock().unwrap().is_empty(), "{:?}", notify.0.lock().unwrap());
     }
 
     fn send_all(captions: Vec<Caption>) -> Receiver<Caption> {
