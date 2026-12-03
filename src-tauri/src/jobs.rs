@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Result};
@@ -50,35 +50,41 @@ pub struct Jobs {
     gate: Arc<Gate>,
 }
 
-/// Lets the worker take its next job only while not held.
+/// Lets the worker take its next job only while not held. A count, so each
+/// `hold` is undone by its own `release` only.
 #[derive(Default)]
 pub(crate) struct Gate {
-    held: Mutex<bool>,
+    holds: Mutex<usize>,
     released: Condvar,
 }
 
 impl Gate {
-    /// Blocks while the gate is held.
-    pub(crate) fn wait(&self) {
-        let Ok(mut held) = self.held.lock() else { return };
-        while *held {
-            match self.released.wait(held) {
-                Ok(h) => held = h,
-                Err(_) => return,
-            }
+    /// Blocks while the gate is held, then runs `start` with the gate's lock
+    /// still taken: a `hold` cannot slip in between, so once `hold` returns,
+    /// a job either has not started or is already marked as current.
+    pub(crate) fn pass<T>(&self, start: impl FnOnce() -> T) -> T {
+        // A panic while holding this lock leaves a plain counter: still usable.
+        let mut holds = self.holds.lock().unwrap_or_else(PoisonError::into_inner);
+        while *holds > 0 {
+            holds = self.released.wait(holds).unwrap_or_else(PoisonError::into_inner);
         }
+        start()
     }
 
     pub(crate) fn hold(&self) {
-        if let Ok(mut held) = self.held.lock() {
-            *held = true;
-        }
+        *self.holds.lock().unwrap_or_else(PoisonError::into_inner) += 1;
     }
 
     pub(crate) fn release(&self) {
-        if let Ok(mut held) = self.held.lock() {
-            *held = false;
-        }
+        let mut holds = self.holds.lock().unwrap_or_else(PoisonError::into_inner);
+        *holds = holds.saturating_sub(1);
+        drop(holds);
+        self.released.notify_all();
+    }
+
+    /// Opens the gate whatever holds it, for good: the app is exiting.
+    pub(crate) fn open(&self) {
+        *self.holds.lock().unwrap_or_else(PoisonError::into_inner) = 0;
         self.released.notify_all();
     }
 }
@@ -106,12 +112,17 @@ impl Jobs {
                 .name("transcription".into())
                 .spawn(move || {
                     for id in rx {
-                        gate.wait();
-                        if stopping.load(Ordering::Relaxed) {
-                            continue;
-                        }
-                        let cancel = Arc::new(AtomicBool::new(false));
-                        *current.lock().unwrap() = Some((id.clone(), cancel.clone()));
+                        // Marked as current under the gate's lock, so a call
+                        // holding the queue then always finds it to requeue.
+                        let started = gate.pass(|| {
+                            if stopping.load(Ordering::Relaxed) {
+                                return None;
+                            }
+                            let cancel = Arc::new(AtomicBool::new(false));
+                            *current.lock().unwrap() = Some((id.clone(), cancel.clone()));
+                            Some(cancel)
+                        });
+                        let Some(cancel) = started else { continue };
                         let Ok(mut engine) = engine.lock() else { break };
                         run_one(&mut engine, &app, &store, &resources, &id, cancel);
                         drop(engine);
@@ -173,7 +184,7 @@ impl Jobs {
     pub fn shutdown(&self) {
         self.stopping.store(true, Ordering::Relaxed);
         // A worker waiting on a held queue would otherwise never see `stopping`.
-        self.gate.release();
+        self.gate.open();
         if let Some((_, flag)) = self.current.lock().unwrap().as_ref() {
             flag.store(true, Ordering::Relaxed);
         }
@@ -446,7 +457,7 @@ mod tests {
         let (passed_tx, passed_rx) = std::sync::mpsc::channel();
         let worker = gate.clone();
         std::thread::spawn(move || {
-            worker.wait();
+            worker.pass(|| ());
             passed_tx.send(()).ok();
         });
 
@@ -466,7 +477,72 @@ mod tests {
         let gate = Gate::default();
 
         // Act + Assert: returns at once instead of hanging the test
-        gate.wait();
+        gate.pass(|| ());
+    }
+
+    #[test]
+    fn should_let_a_hold_wait_until_a_starting_job_is_marked_current() {
+        // Arrange: the worker is past the gate, about to mark its job current
+        let gate = Arc::new(Gate::default());
+        let current = Arc::new(Mutex::new(None::<&str>));
+        let (entered_tx, entered) = std::sync::mpsc::channel();
+        let worker = {
+            let (gate, current) = (gate.clone(), current.clone());
+            std::thread::spawn(move || {
+                gate.pass(|| {
+                    entered_tx.send(()).ok();
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    *current.lock().unwrap() = Some("job");
+                })
+            })
+        };
+        entered.recv().unwrap();
+
+        // Act: a call holds the queue, then looks for the running job
+        gate.hold();
+        let seen = *current.lock().unwrap();
+
+        // Assert
+        assert_eq!(seen, Some("job"));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn should_stay_held_until_every_hold_is_released() {
+        // Arrange
+        let gate = Arc::new(Gate::default());
+        gate.hold();
+        gate.hold();
+        gate.release();
+        let (passed_tx, passed_rx) = std::sync::mpsc::channel();
+        let worker = gate.clone();
+        std::thread::spawn(move || {
+            worker.pass(|| ());
+            passed_tx.send(()).ok();
+        });
+
+        // Act
+        let while_held = passed_rx.recv_timeout(std::time::Duration::from_millis(200));
+        gate.release();
+        let after_release = passed_rx.recv_timeout(std::time::Duration::from_secs(2));
+
+        // Assert
+        assert!(while_held.is_err(), "one release opened a gate held twice");
+        assert!(after_release.is_ok());
+    }
+
+    #[test]
+    fn should_open_a_held_gate_for_good_at_exit() {
+        // Arrange
+        let gate = Gate::default();
+        gate.hold();
+        gate.hold();
+
+        // Act
+        gate.open();
+
+        // Assert: returns at once instead of hanging the test
+        gate.pass(|| ());
     }
 
     #[test]
