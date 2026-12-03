@@ -176,9 +176,21 @@ fn example_glossary(state: State<AppState>) -> Vec<String> {
     state.example_glossary.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
 }
 
+/// Saves every setting but the call settings, which only change through
+/// `set_call_settings`: the copy the main window sends may predate a change
+/// made in the captions window.
 #[tauri::command]
 fn set_settings(state: State<AppState>, settings: Settings) -> CmdResult<()> {
-    state.store.save_settings(&settings).map_err(err)
+    state.store.save_settings_keeping_calls(settings).map_err(err)
+}
+
+/// Changes only the call settings `patch` names; every window is told the
+/// result with the `call-settings` event.
+#[tauri::command]
+fn set_call_settings(app: AppHandle, state: State<AppState>, patch: serde_json::Value) -> CmdResult<CallSettings> {
+    let calls = state.store.patch_call_settings(patch).map_err(|e| format!("{e:#}"))?;
+    app.emit("call-settings", &calls).ok();
+    Ok(calls)
 }
 
 #[tauri::command]
@@ -477,6 +489,7 @@ pub fn run() {
             set_glossary,
             example_glossary,
             set_settings,
+            set_call_settings,
             download_models,
             cancel_download,
             translation_targets,

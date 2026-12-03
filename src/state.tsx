@@ -1,7 +1,7 @@
 // App-wide state: the library, live job progress, model downloads, navigation.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, events, type AppInfo, type JobOptions, type Meta, type Quality, type Settings, type Stage, type Word } from "./lib/api";
+import { api, events, type AppInfo, type CallSettings, type JobOptions, type Meta, type Quality, type Settings, type Stage, type Word } from "./lib/api";
 import { uiLog } from "./lib/log";
 
 export type View =
@@ -50,7 +50,10 @@ interface AppState {
   removeTranscript: (id: string) => void;
   download: Download | null;
   startDownload: (q: Quality) => Promise<boolean>;
+  /** Saves every setting but `calls` (see `saveCallSettings`). */
   saveSettings: (s: Settings) => Promise<void>;
+  /** Changes only the call settings `patch` names. */
+  saveCallSettings: (patch: Partial<CallSettings>) => Promise<void>;
 }
 
 const Ctx = createContext<AppState | null>(null);
@@ -131,6 +134,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           return { ...l, [id]: next };
         });
       }),
+      // The captions window changes them too: keep this copy current.
+      events.onCallSettings((calls) => setInfo((i) => (i ? { ...i, settings: { ...i.settings, calls } } : i))),
       events.onDownload((p) => setDownload((d) => (d ? { ...d, received: p.received, total: p.total } : d))),
     ];
     return () => subs.forEach((s) => s.then((un) => un()));
@@ -176,7 +181,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const saveSettings = useCallback(async (s: Settings) => {
     await api.setSettings(s);
-    setInfo((i) => (i ? { ...i, settings: s } : i));
+    // `s.calls` may be stale: the backend kept its own, and so does this copy.
+    setInfo((i) => (i ? { ...i, settings: { ...s, calls: i.settings.calls } } : i));
+  }, []);
+
+  const saveCallSettings = useCallback(async (patch: Partial<CallSettings>) => {
+    const calls = await api.setCallSettings(patch);
+    setInfo((i) => (i ? { ...i, settings: { ...i.settings, calls } } : i));
   }, []);
 
   const value = useMemo(
@@ -195,8 +206,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       download,
       startDownload,
       saveSettings,
+      saveCallSettings,
     }),
-    [info, transcripts, live, view, pendingFiles, refresh, submit, updateMeta, removeTranscript, download, startDownload, saveSettings],
+    [info, transcripts, live, view, pendingFiles, refresh, submit, updateMeta, removeTranscript, download, startDownload, saveSettings, saveCallSettings],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

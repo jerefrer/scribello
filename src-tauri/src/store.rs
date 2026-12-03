@@ -11,8 +11,9 @@
 //! ```
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
 
 use crate::engine::models::Quality;
@@ -167,11 +168,14 @@ impl Default for Settings {
 
 pub struct Store {
     root: PathBuf,
+    /// Serialises the read-modify-write of settings.json: the main window and
+    /// the captions window save it independently.
+    settings_lock: Mutex<()>,
 }
 
 impl Store {
     pub fn new(root: PathBuf) -> Self {
-        Self { root }
+        Self { root, settings_lock: Mutex::new(()) }
     }
 
     pub fn models_dir(&self) -> PathBuf {
@@ -252,6 +256,35 @@ impl Store {
     pub fn save_settings(&self, s: &Settings) -> Result<()> {
         write_json(&self.root.join("settings.json"), s)
     }
+
+    /// Saves `settings` but keeps the stored call settings: the main window
+    /// sends its whole copy, whose call settings the captions window may have
+    /// changed since. Call settings change through [`Store::patch_call_settings`].
+    pub fn save_settings_keeping_calls(&self, mut settings: Settings) -> Result<()> {
+        let _guard = self.settings_lock.lock().map_err(|_| anyhow!("the settings lock is poisoned"))?;
+        settings.calls = self.settings().calls;
+        self.save_settings(&settings)
+    }
+
+    /// Changes only the call settings named in `patch` (camelCase, as the
+    /// interface sends them) and returns the call settings as saved.
+    pub fn patch_call_settings(&self, patch: serde_json::Value) -> Result<CallSettings> {
+        let _guard = self.settings_lock.lock().map_err(|_| anyhow!("the settings lock is poisoned"))?;
+        let mut settings = self.settings();
+        settings.calls = merge_call_settings(&settings.calls, patch)?;
+        self.save_settings(&settings)?;
+        Ok(settings.calls)
+    }
+}
+
+/// `calls` with the fields of `patch` replaced.
+fn merge_call_settings(calls: &CallSettings, patch: serde_json::Value) -> Result<CallSettings> {
+    let mut merged = serde_json::to_value(calls)?;
+    let (serde_json::Value::Object(base), serde_json::Value::Object(fields)) = (&mut merged, patch) else {
+        bail!("call settings must be sent as an object");
+    };
+    base.extend(fields);
+    serde_json::from_value(merged).context("invalid call settings")
 }
 
 /// The language choice in both shapes: a list (since 0.2), or the single code
@@ -428,6 +461,54 @@ mod tests {
         assert_eq!(s.calls.shape, CaptionShape::Panel);
         assert_eq!(s.calls.window, Some(WindowRect { x: 1.0, y: 2.0, width: 300.0, height: 80.0 }));
         assert_eq!(s.calls.translate_to.as_deref(), Some("fr"));
+    }
+
+    #[test]
+    fn should_keep_the_stored_call_settings_when_the_whole_settings_are_saved() {
+        // Arrange: the captions window made the text larger after the main window read the settings
+        let store = Store::new(unique_parent());
+        let stale = store.settings();
+        store.patch_call_settings(serde_json::json!({ "textSize": 28 })).unwrap();
+
+        // Act: the main window saves its stale copy with another change
+        store.save_settings_keeping_calls(Settings { skip_seconds: 10.0, ..stale }).unwrap();
+
+        // Assert
+        let saved = store.settings();
+        assert_eq!(saved.calls.text_size, 28);
+        assert_eq!(saved.skip_seconds, 10.0);
+    }
+
+    #[test]
+    fn should_change_only_the_call_settings_named_in_a_patch() {
+        // Arrange
+        let store = Store::new(unique_parent());
+        store.patch_call_settings(serde_json::json!({ "shape": "panel" })).unwrap();
+
+        // Act
+        let calls = store
+            .patch_call_settings(serde_json::json!({ "translateTo": null, "window": { "x": 1, "y": 2, "width": 300, "height": 80 } }))
+            .unwrap();
+
+        // Assert
+        assert_eq!(calls.shape, CaptionShape::Panel);
+        assert_eq!(calls.translate_to, None);
+        assert_eq!(calls.window, Some(WindowRect { x: 1.0, y: 2.0, width: 300.0, height: 80.0 }));
+        assert_eq!(store.settings().calls, calls);
+    }
+
+    #[test]
+    fn should_refuse_a_call_settings_patch_of_the_wrong_type() {
+        // Arrange
+        let store = Store::new(unique_parent());
+
+        // Act
+        let wrong_shape = store.patch_call_settings(serde_json::json!([1, 2]));
+        let wrong_field = store.patch_call_settings(serde_json::json!({ "textSize": "big" }));
+
+        // Assert
+        assert!(wrong_shape.is_err() && wrong_field.is_err());
+        assert_eq!(store.settings().calls, CallSettings::default());
     }
 
     #[test]

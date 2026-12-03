@@ -187,7 +187,10 @@ export const api = {
   getGlossary: () => invoke<Glossary>("get_glossary"),
   setGlossary: (terms: string[]) => invoke<Glossary>("set_glossary", { terms }),
   exampleGlossary: () => invoke<string[]>("example_glossary"),
+  /** Saves every setting but `calls`, which only changes through `setCallSettings`. */
   setSettings: (settings: Settings) => invoke<void>("set_settings", { settings }),
+  /** Changes only the call settings named in `patch`; returns them as saved. */
+  setCallSettings: (patch: Partial<CallSettings>) => invoke<CallSettings>("set_call_settings", { patch }),
   downloadModels: (quality: Quality) => invoke<void>("download_models", { quality }),
   cancelDownload: () => invoke<void>("cancel_download"),
   initialFiles: () => invoke<string[]>("initial_files"),
@@ -210,6 +213,9 @@ export const events = {
     listen<Meta>("job-status", (e) => cb(e.payload)),
   onDownload: (cb: (p: { received: number; total: number }) => void): Promise<UnlistenFn> =>
     listen<{ received: number; total: number }>("download", (e) => cb(e.payload)),
+  /** The call settings, each time a window changes them. */
+  onCallSettings: (cb: (calls: CallSettings) => void): Promise<UnlistenFn> =>
+    listen<CallSettings>("call-settings", (e) => cb(e.payload)),
   /** Each second while a call is recorded: seconds since it started. */
   onCallTick: (cb: (id: string, elapsed: number) => void): Promise<UnlistenFn> =>
     listen<{ id: string; elapsed: number }>("call-tick", (e) => cb(e.payload.id, e.payload.elapsed)),

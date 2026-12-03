@@ -13,14 +13,13 @@ const RECT_SAVE_DELAY_MS = 500;
 let saving: Promise<void> = Promise.resolve();
 
 /**
- * Saves `patch` into the call settings. The settings are read again first, so
- * a change made meanwhile in the main window is kept; saves run one at a time.
+ * Saves `patch` into the call settings. Only the fields it names change, so a
+ * change made meanwhile in the main window is kept; saves run one at a time.
  */
 export function saveCallSettings(patch: Partial<CallSettings>): Promise<void> {
   saving = saving
     .then(async () => {
-      const { settings } = await api.appInfo();
-      await api.setSettings({ ...settings, calls: { ...settings.calls, ...patch } });
+      await api.setCallSettings(patch);
     })
     .catch((e: unknown) => uiLog.error(`captions: could not save the settings: ${String(e)}`));
   return saving;
