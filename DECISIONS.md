@@ -151,3 +151,48 @@
 **Revisit if:** The manual check shows the bar missing over a full-screen app, or Tauri/tao gains a full-screen auxiliary option.
 
 ---
+
+## 2026-12-03 — Translate captions from English only
+**User decision:** Live translation goes from English into French, Spanish, German, Italian, Portuguese, Dutch and Russian. No other source language in this project.
+**Alternatives:** Pairs from every language to every other; a many-to-many model; English plus a few popular sources such as Spanish → French.
+**Why:** The feature exists for a friend who follows English teachings and meetings in another language. One source keeps the download to one small model per target and the quality check to seven pairs. The translation code takes any language pair, so adding one later means listing a model and passing the quality check, with no new code.
+**Trade-offs:** A call in any other language gets captions but no translation line.
+**Revisit if:** Testers ask for another source language.
+
+---
+
+## 2026-12-03 — Live captions saved as a read-only draft, never as the transcript
+**Chosen:** The final captions of a call are saved as a draft next to the recording and shown read-only (one paragraph per final, one speaker, words spread evenly over each final) until the full transcription runs. The draft is never written to `doc.json`.
+**Alternatives:** Save the captions as the editable transcript; keep no draft and show only the audio until the full transcription.
+**Why:** The editor prefers `doc.json` over a result, so an editable draft would win over the full transcript and hide its better recognition, speaker separation and word times. Captions come from the turbo model on utterances cut live, with no word times, so they must not be edited as if they were a transcript. Keeping them still gives text to read if the user does not transcribe.
+**Trade-offs:** The draft cannot be corrected. Word highlighting on it is approximate.
+**Revisit if:** Users want to fix a draft without running the full transcription.
+
+---
+
+## 2026-12-03 — Live captions hear the call stream only
+**Chosen:** The live captions recognize the system-audio stream (the other side of the call) and never the microphone. The recording still holds the mix of both when the microphone is on.
+**Alternatives:** Caption the mix; caption both streams separately and label them.
+**Why:** The user does not need his own words captioned, and with speakers instead of headphones the microphone picks up the call again: captioning it would show every remote sentence twice. Without echo cancellation in this project, leaving the microphone out of the captions is what keeps echo out of them.
+**Trade-offs:** The user's own speech has no live caption (the full transcription after the call has it). Echo remains in the recording itself, which is why the start sheet advises headphones.
+**Revisit if:** Echo cancellation is added, or users want their own words captioned.
+
+---
+
+## 2026-12-03 — Hold the queue before putting the running job back
+**Chosen:** Starting a call first holds the transcription queue, then requeues the running job, then unloads the engine; the queue is released when the call ends.
+**Alternatives:** Cancel the running job and let the queue continue; refuse to start a call while a job runs; run the live captions beside the job.
+**Why:** The live captions need the CPU and the turbo model, which must not load next to the accurate one. Requeueing alone leaves a window in which the worker starts the next queued job as soon as the running one returns, so the hold has to come first. The interrupted job is not lost: it restarts after the call.
+**Trade-offs:** A long transcription restarts from the beginning once the call is over.
+**Revisit if:** Jobs can resume from where they stopped, or a call proves fine beside a running job.
+
+---
+
+## 2026-12-03 — Force a caption final at 18 seconds
+**Chosen:** The segmenter closes an utterance at 18 s even without a pause; the voice-activity detector's own limit (60 s) stays above it so the segmenter always decides.
+**Alternatives:** Wait for a pause; use the detector's own cut.
+**Why:** A speaker who talks without a pause would otherwise show an ever-growing partial and be recognized late, in one long window. A cut at 18 s keeps each recognition short and the captions and their translation current.
+**Trade-offs:** A forced cut can land inside a sentence, which splits it across two captions and gives the translator two fragments.
+**Revisit if:** Real calls show frequent mid-sentence cuts.
+
+---
