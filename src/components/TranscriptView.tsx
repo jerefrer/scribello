@@ -1,11 +1,12 @@
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Download, Keyboard, MoreHorizontal, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { AlertCircle, AudioLines, Download, Keyboard, MoreHorizontal, RotateCcw, Search, Trash2, X } from "lucide-react";
 import type { JSONContent } from "@tiptap/core";
-import { api, AUDIO_EXTENSIONS, type Meta, type TranscriptData } from "../lib/api";
+import { api, AUDIO_EXTENSIONS, type Meta, type Transcript, type TranscriptData } from "../lib/api";
 import { docToExport, transcriptToDoc } from "../lib/doc";
 import { clock, humanDuration } from "../lib/format";
 import { useI18n, type Key } from "../lib/i18n";
+import { uiLog } from "../lib/log";
 import { useApp, type LiveJob } from "../state";
 import { ExportDialog } from "../editor/ExportDialog";
 import { FindBar } from "../editor/FindBar";
@@ -215,6 +216,8 @@ function DeleteDialog({ meta, open, onClose }: { meta: Meta; open: boolean; onCl
     <Modal open={open} onClose={onClose} width={400}>
       <div className="p-6">
         <p className="text-[14.5px] leading-relaxed">{t("delete.confirm", { title: meta.title })}</p>
+        {/* A call's audio lives in its own entry, unlike an imported file's. */}
+        {meta.source === "call" && <p className="mt-2 text-[14.5px] leading-relaxed">{t("delete.callAudio")}</p>}
         {/* The backend refuses while the entry is being recorded, for one. */}
         {error && <p className="mt-3 text-[13px] text-danger">{t("delete.failed", { error })}</p>}
         <div className="mt-6 flex justify-end gap-2">
@@ -240,6 +243,83 @@ function DeleteDialog({ meta, open, onClose }: { meta: Meta; open: boolean; onCl
   );
 }
 
+// ---------- Recorded call ----------
+
+/** "Save the audio as…" for a call entry: a save dialog, then a copy of its audio. */
+function useSaveCallAudio(meta: Meta) {
+  const { t } = useI18n();
+  const [error, setError] = useState<string | null>(null);
+  const run = async () => {
+    setError(null);
+    try {
+      const to = await save({ defaultPath: `${meta.title}.wav`, filters: [{ name: "WAV", extensions: ["wav"] }] });
+      if (to) await api.saveCallAudio(meta.id, to);
+    } catch (e) {
+      uiLog.error(`could not save the call audio: ${String(e)}`);
+      setError(t("call.saveAudioFailed", { error: String(e) }));
+    }
+  };
+  return { run, error };
+}
+
+/**
+ * A recorded call that is not transcribed yet: its live draft, read-only, or only its audio.
+ * The draft is never written to doc.json, which would win over the full transcript in the editor.
+ */
+function CallDraftView({ meta, data }: { meta: Meta; data: TranscriptData }) {
+  const { t } = useI18n();
+  const { info, setPendingCall } = useApp();
+  const settings = info?.settings;
+  const player = usePlayer(data.audioExists ? meta.audioPath : null);
+  useGlobalShortcuts(player, settings);
+  useMediaKeys(player, settings?.skipSeconds);
+  const [draft, setDraft] = useState<Transcript | null>(null);
+  useEffect(() => {
+    api.getDraft(meta.id).then(setDraft, (e: unknown) => uiLog.error(`could not read the draft: ${String(e)}`));
+  }, [meta.id]);
+  const saveAudio = useSaveCallAudio(meta);
+  const transcribe = () => setPendingCall({ entry: meta, languages: [], hint: false });
+  const hasDraft = !!draft && draft.paragraphs.length > 0;
+
+  return (
+    <div className="relative flex h-full flex-col">
+      <TopBar meta={meta}>
+        <span className="mr-2 text-xs text-muted">{meta.duration ? clock(meta.duration) : ""}</span>
+        <Button size="sm" variant="secondary" onClick={saveAudio.run}>
+          <AudioLines size={14} />
+          {t("call.saveAudio")}
+        </Button>
+        <DeleteButton meta={meta} />
+      </TopBar>
+      {saveAudio.error && <p className="flex-none bg-danger-soft px-6 py-2 text-[13px] text-danger">{saveAudio.error}</p>}
+      <div className="flex flex-none items-center justify-between gap-4 border-b border-line bg-accent-soft/50 px-6 py-2.5">
+        <div className="min-w-0 text-[13px] text-ink-soft">
+          <span className="font-semibold text-ink">{hasDraft ? t("draft.banner") : t("recorded.title")}</span>
+          {" · "}
+          {hasDraft ? t("draft.hint") : t("recorded.body")}
+        </div>
+        <Button size="sm" variant="primary" onClick={transcribe}>
+          {t("draft.transcribe")}
+        </Button>
+      </div>
+      <div className="scroll min-h-0 flex-1 overflow-y-auto">
+        {hasDraft && (
+          <div className="mx-auto max-w-[720px] px-10 pt-10 font-serif text-[16px] leading-[1.75] text-ink-soft">
+            {draft.paragraphs.map((p, i) => (
+              <p key={i} className="mb-4">
+                {p.skippedUntil != null ? t("doc.skipped", { duration: humanDuration(p.skippedUntil - p.start) }) : p.words.map((w) => w.text).join(" ")}
+              </p>
+            ))}
+          </div>
+        )}
+      </div>
+      {data.audioExists && (
+        <PlayerBar player={player} settings={settings} fallbackDuration={meta.duration ?? 0} videoShown={false} onToggleVideo={() => {}} />
+      )}
+    </div>
+  );
+}
+
 // ---------- Done: editor ----------
 
 function DoneView({ meta, find }: { meta: Meta; find?: string }) {
@@ -248,6 +328,8 @@ function DoneView({ meta, find }: { meta: Meta; find?: string }) {
     api.getTranscript(meta.id).then(setData);
   }, [meta.id]);
   if (!data) return <TopBar meta={meta} />;
+  // A recorded call has no text until it is transcribed in full: only its live draft, if it had captions.
+  if (meta.source === "call" && !data.result && !data.doc) return <CallDraftView meta={meta} data={data} />;
   return <EditorView meta={meta} data={data} find={find} onRelocated={() => api.getTranscript(meta.id).then(setData)} />;
 }
 
@@ -268,6 +350,7 @@ function EditorView({ meta, data, find, onRelocated }: { meta: Meta; data: Trans
   const [menu, setMenu] = useState<DOMRect | null>(null);
   const [help, setHelp] = useState<DOMRect | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const saveAudio = useSaveCallAudio(meta);
   const [finding, setFinding] = useState(!!find);
   // The editor instance exists only after the first render; re-render once it does so the find bar can mount.
   const [, setEditorReady] = useState(false);
@@ -345,6 +428,7 @@ function EditorView({ meta, data, find, onRelocated }: { meta: Meta; data: Trans
           <MoreHorizontal size={17} />
         </button>
       </TopBar>
+      {saveAudio.error && <p className="flex-none bg-danger-soft px-6 py-2 text-[13px] text-danger">{saveAudio.error}</p>}
       {finding && editorRef.current?.editor && <FindBar editor={editorRef.current.editor} initialQuery={find} onClose={() => setFinding(false)} />}
       {!data.audioExists && (
         <div className="flex flex-none items-center justify-center gap-3 border-b border-line bg-accent-soft/50 px-6 py-2 text-[13px] text-ink-soft">
@@ -380,6 +464,18 @@ function EditorView({ meta, data, find, onRelocated }: { meta: Meta; data: Trans
       <ExportDialog open={exporting} onClose={() => setExporting(false)} build={buildExport} />
       {menu && (
         <Popover anchor={new DOMRect(menu.right - 200, menu.top, 200, menu.height)} onClose={() => setMenu(null)} width={200}>
+          {meta.source === "call" && (
+            <button
+              onClick={() => {
+                setMenu(null);
+                saveAudio.run();
+              }}
+              className="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-[13.5px] hover:bg-sunk"
+            >
+              <AudioLines size={15} />
+              {t("call.saveAudio")}
+            </button>
+          )}
           <button
             onClick={() => {
               setMenu(null);
