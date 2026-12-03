@@ -46,6 +46,10 @@ const WAV_HEADER_LEN: u64 = 44;
 const MAX_CAPTION_BACKLOG: usize = 120 * SAMPLE_RATE as usize;
 /// How long stopping a call waits for the translations still queued.
 const TRANSLATION_DRAIN: Duration = Duration::from_secs(10);
+/// How long stopping a call waits for the captioner's last sentences; past
+/// it, the draft keeps those already recognised. Quitting runs the stop on
+/// the main thread, which must not wait for good.
+const CAPTIONS_DRAIN: Duration = Duration::from_secs(15);
 
 /// What the "record a call" sheet sends.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -137,7 +141,8 @@ impl TranslationFactory for OpusTranslations {
 
 /// Live captions of the call stream, once started.
 pub trait Captions: Send {
-    /// Waits for the audio already sent to be captioned; returns the finals.
+    /// Waits, for a bounded time, for the audio already sent to be
+    /// captioned; returns the finals recognised.
     fn stop(self: Box<Self>) -> Vec<Caption>;
 }
 
@@ -178,7 +183,7 @@ impl QueueControl for Jobs {
 
 impl Captions for Captioner {
     fn stop(self: Box<Self>) -> Vec<Caption> {
-        Captioner::stop(*self)
+        Captioner::stop(*self, CAPTIONS_DRAIN)
     }
 }
 

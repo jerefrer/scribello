@@ -242,9 +242,9 @@ async fn stop_call(state: State<'_, AppState>) -> CmdResult<Meta> {
     session.stop().map_err(|e| format!("{e:#}"))
 }
 
-/// How long quitting waits for a stop in progress: past the translation
-/// drain (10 s) plus the captioner's last sentence.
-const EXIT_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+/// How long quitting waits for a stop in progress: past the captions drain
+/// (15 s) plus the translation drain (10 s).
+const EXIT_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Label of the live captions window (captions.html).
 const CAPTIONS_WINDOW: &str = "captions";

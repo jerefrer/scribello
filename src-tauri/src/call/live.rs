@@ -9,9 +9,10 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::{sync_channel, Sender, SyncSender};
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
@@ -134,14 +135,14 @@ impl Mailbox {
 }
 
 /// Runs on the recognition thread until the mailbox is closed and empty.
-/// Returns the finals, in order.
+/// Adds the finals to `finals`, in order, as each one is recognised.
 fn recognize_jobs(
     mailbox: &Mailbox,
     recognizer: &mut dyn Recognize,
     emit: &dyn Fn(&Caption),
     on_final: &Sender<Caption>,
-) -> Vec<Caption> {
-    let mut finals = Vec::new();
+    finals: &Mutex<Vec<Caption>>,
+) {
     while let Some(job) = mailbox.next() {
         let (utterance, start, samples, is_final) = match &job {
             Job::Partial { utterance, start, samples } => (*utterance, *start, samples, false),
@@ -161,10 +162,9 @@ fn recognize_jobs(
         if is_final && !caption.text.is_empty() {
             // Nobody listening (no translation) is fine.
             on_final.send(caption.clone()).ok();
-            finals.push(caption);
+            finals.lock().unwrap_or_else(PoisonError::into_inner).push(caption);
         }
     }
-    finals
 }
 
 /// Runs on the segmenting thread until every audio sender is gone.
@@ -299,7 +299,12 @@ impl Recognize for LiveWhisper {
 /// Captions the call stream live. Dropping the audio sender ends it.
 pub struct Captioner {
     segmenting: JoinHandle<()>,
-    recognition: JoinHandle<Vec<Caption>>,
+    recognition: JoinHandle<()>,
+    mailbox: Arc<Mailbox>,
+    /// The finals recognised so far, in order.
+    finals: Arc<Mutex<Vec<Caption>>>,
+    /// Disconnected once the recognition thread is done.
+    done: Receiver<()>,
 }
 
 impl Captioner {
@@ -328,16 +333,21 @@ impl Captioner {
         on_final: Sender<Caption>,
     ) -> Result<(Captioner, SyncSender<Vec<f32>>)> {
         let mailbox = Arc::new(Mailbox::default());
+        let finals: Arc<Mutex<Vec<Caption>>> = Arc::default();
+        let (done_tx, done) = channel::<()>();
         let recognition = {
-            let mailbox = mailbox.clone();
+            let (mailbox, finals) = (mailbox.clone(), finals.clone());
             std::thread::Builder::new()
                 .name("call-captions-asr".into())
-                .spawn(move || match load() {
-                    Ok(mut recognizer) => recognize_jobs(&mailbox, recognizer.as_mut(), emit.as_ref(), &on_final),
-                    Err(e) => {
-                        log::error!("live captions are off: {e:#}");
-                        mailbox.abandon();
-                        Vec::new()
+                .spawn(move || {
+                    // Dropped when the thread ends, even by a panic.
+                    let _done = done_tx;
+                    match load() {
+                        Ok(mut recognizer) => recognize_jobs(&mailbox, recognizer.as_mut(), emit.as_ref(), &on_final, &finals),
+                        Err(e) => {
+                            log::error!("live captions are off: {e:#}");
+                            mailbox.abandon();
+                        }
                     }
                 })
                 .context("cannot start the captions thread")?
@@ -355,19 +365,31 @@ impl Captioner {
                 return Err(e).context("cannot start the captions thread");
             }
         };
-        Ok((Captioner { segmenting, recognition }, tx))
+        Ok((Captioner { segmenting, recognition, mailbox, finals, done }, tx))
     }
 
     /// Waits for the audio already sent to be captioned, once every audio
-    /// sender is dropped. Returns the finals, in order.
-    pub fn stop(self) -> Vec<Caption> {
+    /// sender is dropped, but at most `limit`: past it, the utterances not
+    /// yet recognised are dropped (the recognition thread ends after the one
+    /// it is on). Returns the finals recognised, in order.
+    pub fn stop(self, limit: Duration) -> Vec<Caption> {
+        let deadline = Instant::now() + limit;
+        // Quick: the detector runs far faster than real time.
         if self.segmenting.join().is_err() {
             log::error!("live captions: the segmenting thread panicked");
         }
-        self.recognition.join().unwrap_or_else(|_| {
-            log::error!("live captions: the recognition thread panicked");
-            Vec::new()
-        })
+        match self.done.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => {
+                if self.recognition.join().is_err() {
+                    log::error!("live captions: the recognition thread panicked");
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                log::warn!("live captions are not done after {limit:?}: keeping the sentences already recognised");
+                self.mailbox.abandon();
+            }
+        }
+        std::mem::take(&mut *self.finals.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
 
@@ -409,7 +431,11 @@ mod tests {
         let (on_final, finals_rx) = channel();
         let worker = {
             let (mailbox, mut fake) = (mailbox.clone(), SlowFake(calls.clone()));
-            std::thread::spawn(move || recognize_jobs(&mailbox, &mut fake, &|_: &Caption| {}, &on_final))
+            std::thread::spawn(move || {
+                let finals = Mutex::new(Vec::new());
+                recognize_jobs(&mailbox, &mut fake, &|_: &Caption| {}, &on_final, &finals);
+                finals.into_inner().unwrap()
+            })
         };
 
         // Act: three utterances, each with 5 partials then its final, far
@@ -449,9 +475,11 @@ mod tests {
         mailbox.close();
 
         // Act
-        let finals = recognize_jobs(&mailbox, &mut SlowFake(Default::default()), &|c: &Caption| emitted.lock().unwrap().push(c.clone()), &on_final);
+        let finals = Mutex::new(Vec::new());
+        recognize_jobs(&mailbox, &mut SlowFake(Default::default()), &|c: &Caption| emitted.lock().unwrap().push(c.clone()), &on_final, &finals);
 
         // Assert
+        let finals = finals.into_inner().unwrap();
         let c = &finals[0];
         assert_eq!((c.utterance, c.start, c.end, c.language.as_str()), (4, 3.0, 5.0, "en"));
         assert_eq!(emitted.lock().unwrap().len(), 1);
@@ -472,10 +500,11 @@ mod tests {
         mailbox.close();
 
         // Act
-        let finals = recognize_jobs(&mailbox, &mut Mute, &|_: &Caption| {}, &on_final);
+        let finals = Mutex::new(Vec::new());
+        recognize_jobs(&mailbox, &mut Mute, &|_: &Caption| {}, &on_final, &finals);
 
         // Assert
-        assert!(finals.is_empty());
+        assert!(finals.into_inner().unwrap().is_empty());
         assert!(rx.try_recv().is_err());
     }
 
@@ -506,7 +535,7 @@ mod tests {
         audio.send(vec![0.0; SAMPLE_RATE as usize]).unwrap();
         audio.send(vec![0.5; SAMPLE_RATE as usize * 3 / 2]).unwrap();
         drop(audio);
-        let finals = captioner.stop();
+        let finals = captioner.stop(Duration::from_secs(10));
 
         // Assert
         assert_eq!(finals.len(), 1, "{finals:?}");
@@ -531,7 +560,48 @@ mod tests {
         drop(audio);
 
         // Assert
-        assert!(captioner.stop().is_empty());
+        assert!(captioner.stop(Duration::from_secs(10)).is_empty());
+    }
+
+    /// Quick on the first final, then as slow as a stuck model.
+    struct StuckAfterFirst(bool);
+    impl Recognize for StuckAfterFirst {
+        fn recognize(&mut self, _: &[f32], offset: f64, fast: bool) -> Result<(String, String)> {
+            if !fast && std::mem::replace(&mut self.0, true) {
+                std::thread::sleep(Duration::from_secs(3));
+            }
+            Ok((format!("said at {offset:.1}"), "en".into()))
+        }
+    }
+
+    #[test]
+    fn should_stop_waiting_after_the_limit_and_keep_the_finals_already_recognised() {
+        // Arrange: three utterances of 1 s, each followed by 1 s of silence
+        let (on_final, _rx) = channel();
+        let (captioner, audio) = Captioner::spawn_with(
+            Box::new(Loudness),
+            || Ok(Box::new(StuckAfterFirst(false)) as Box<dyn Recognize>),
+            Box::new(|_: &Caption| {}),
+            on_final,
+        )
+        .unwrap();
+        for _ in 0..3 {
+            audio.send(vec![0.5; SAMPLE_RATE as usize]).unwrap();
+            audio.send(vec![0.0; SAMPLE_RATE as usize]).unwrap();
+        }
+        drop(audio);
+        // Lets the first final through before the stuck ones
+        std::thread::sleep(Duration::from_millis(300));
+
+        // Act
+        let asked = Instant::now();
+        let finals = captioner.stop(Duration::from_millis(500));
+
+        // Assert
+        assert!(asked.elapsed() < Duration::from_secs(2), "stop waited {:?}", asked.elapsed());
+        let texts: Vec<&str> = finals.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts.len(), 1, "{texts:?}");
+        assert!(texts[0].starts_with("said at"), "{texts:?}");
     }
 
     #[test]
