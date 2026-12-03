@@ -217,6 +217,7 @@ const fr = {
   "captions.asBar": "Afficher en bandeau",
   "captions.stop": "Arrêter",
   "captions.stopHint": "Arrêter l'enregistrement de l'appel",
+  "captions.indicator": "Scribello enregistre cet appel",
 
   "app.recordCall": "Enregistrer un appel",
   "status.recording": "Enregistrement…",
@@ -499,6 +500,7 @@ const en: Record<Key, string> = {
   "captions.asBar": "Show as a bar",
   "captions.stop": "Stop",
   "captions.stopHint": "Stop recording the call",
+  "captions.indicator": "Scribello is recording this call",
 
   "app.recordCall": "Record a call",
   "status.recording": "Recording…",

@@ -49,7 +49,7 @@ vi.mock("./captionsHost", () => ({
   watchWindowRect: async () => () => {},
 }));
 
-import { CaptionsApp } from "./CaptionsApp";
+import { CaptionsApp, captionsMode } from "./CaptionsApp";
 
 function calls(patch: Partial<CallSettings> = {}): CallSettings {
   return {
@@ -229,5 +229,54 @@ describe("CaptionsApp", () => {
 
     // Assert
     await waitFor(() => expect(backend.stopCall).toHaveBeenCalledTimes(1));
+  });
+
+  describe("as the recording indicator", () => {
+    async function renderIndicator(uiLanguage: string | null = "en") {
+      backend.info = appInfo(calls({ captions: false }), uiLanguage);
+      render(<CaptionsApp mode="indicator" />);
+      await screen.findByRole("button", { name: uiLanguage === "fr" ? "Arrêter l'enregistrement de l'appel" : "Stop recording the call" });
+    }
+
+    it("should show the elapsed time and a Stop button but no captions", async () => {
+      // Arrange
+      await renderIndicator();
+
+      // Act
+      act(() => listeners.tick?.("call-1", 75.4));
+      say(1, "Hello everyone.");
+
+      // Assert
+      expect(screen.getByRole("timer", { name: "Recording: 1:15" })).toBeTruthy();
+      expect(screen.getByRole("group", { name: "Scribello is recording this call" })).toBeTruthy();
+      expect(screen.queryByText("Hello everyone.")).toBeNull();
+      expect(screen.queryByText("Captions will appear here as soon as someone speaks.")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Larger text" })).toBeNull();
+    });
+
+    it("should stop the call from its Stop button", async () => {
+      // Arrange
+      await renderIndicator();
+
+      // Act
+      fireEvent.click(screen.getByRole("button", { name: "Stop recording the call" }));
+
+      // Assert
+      await waitFor(() => expect(backend.stopCall).toHaveBeenCalledTimes(1));
+    });
+
+    it("should speak French when the interface is French", async () => {
+      // Arrange + Act
+      await renderIndicator("fr");
+
+      // Assert
+      expect(screen.getByRole("group", { name: "Scribello enregistre cet appel" })).toBeTruthy();
+    });
+  });
+
+  it("should read the indicator mode from the window's address", () => {
+    expect(captionsMode("?mode=indicator")).toBe("indicator");
+    expect(captionsMode("")).toBe("captions");
+    expect(captionsMode("?mode=other")).toBe("captions");
   });
 });

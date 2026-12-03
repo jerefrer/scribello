@@ -1,17 +1,18 @@
-// Entry point of the live captions window (captions.html), opened by the Rust
-// side when a call starts with captions on.
+// Entry point of the call's floating window (captions.html), opened by the
+// Rust side when a call starts: the live captions, or with `?mode=indicator`
+// only the recording indicator.
 
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { ErrorBoundary } from "../components/ErrorBoundary";
-import { CaptionsApp } from "./CaptionsApp";
+import { CaptionsApp, captionsMode } from "./CaptionsApp";
 import "../styles.css";
 
 // captions.html always has #root.
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <ErrorBoundary>
-      <CaptionsApp />
+      <CaptionsApp mode={captionsMode(window.location.search)} />
     </ErrorBoundary>
   </React.StrictMode>,
 );

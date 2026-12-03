@@ -1,6 +1,7 @@
 // The live captions window: an always-on-top bar (or panel) over the call.
 // Visual direction: quiet broadcast subtitles, white on a dark veil; the
-// controls only appear under the pointer.
+// controls only appear under the pointer. With captions off, the same window
+// is a small recording indicator: a red dot, the time and Stop.
 
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { PanelRight, RectangleHorizontal, Square } from "lucide-react";
@@ -24,7 +25,15 @@ const TRANSLATION_SCALE = 0.75;
 /** How close to the bottom (px) still counts as "following" the panel. */
 const FOLLOW_SLACK = 24;
 
-export function CaptionsApp() {
+/** What the window shows: the captions, or only the recording indicator. */
+export type CaptionsMode = "captions" | "indicator";
+
+/** The mode the Rust side opened the window in (`?mode=indicator`). */
+export function captionsMode(search: string): CaptionsMode {
+  return new URLSearchParams(search).get("mode") === "indicator" ? "indicator" : "captions";
+}
+
+export function CaptionsApp({ mode = "captions" }: { mode?: CaptionsMode }) {
   const feed = useCaptionsFeed();
   const [info, setInfo] = useState<AppInfo | null>(null);
   useEffect(() => {
@@ -35,7 +44,11 @@ export function CaptionsApp() {
   const lang = (info.settings.uiLanguage as UiLanguage | null) ?? systemLanguage(info.locale);
   return (
     <I18nProvider lang={lang}>
-      <Captions lines={feed.lines} elapsed={feed.elapsed} target={feed.target} initial={info.settings.calls} />
+      {mode === "indicator" ? (
+        <Indicator elapsed={feed.elapsed} />
+      ) : (
+        <Captions lines={feed.lines} elapsed={feed.elapsed} target={feed.target} initial={info.settings.calls} />
+      )}
     </I18nProvider>
   );
 }
@@ -79,7 +92,6 @@ function Captions({
 }) {
   const { t } = useI18n();
   const [calls, setCalls] = useState(initial);
-  const [stopping, setStopping] = useState(false);
   // From the events, not the settings: the call may run untranslated (model
   // not downloaded, or a language other than English), and then no toggle.
   const code = target?.toUpperCase() ?? null;
@@ -102,22 +114,11 @@ function Captions({
     placeForShape(shape).catch((e: unknown) => uiLog.error(`captions: could not move the window: ${String(e)}`));
   };
 
-  const stop = () => {
-    setStopping(true);
-    api.stopCall().catch((e: unknown) => {
-      uiLog.error(`captions: stop failed: ${String(e)}`);
-      setStopping(false);
-    });
-  };
-
   const shown = calls.shape === "bar" ? barLines(lines) : lines;
   return (
     <div className="group flex h-full flex-col overflow-hidden rounded-card bg-caption text-caption-ink">
       <div className="flex h-8 shrink-0 items-center gap-1 px-3 pt-1" data-tauri-drag-region>
-        <span role="timer" className="flex items-center gap-1.5 text-xs tabular-nums text-caption-soft" aria-label={t("captions.recording", { time: clock(elapsed) })}>
-          <span className="pulse-soft h-2 w-2 rounded-full bg-rec" />
-          <span aria-hidden>{clock(elapsed)}</span>
-        </span>
+        <RecordingTime elapsed={elapsed} />
         <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
           {code && (
             <Control
@@ -145,17 +146,7 @@ function Captions({
           <Control label={t(calls.shape === "bar" ? "captions.asPanel" : "captions.asBar")} onClick={switchShape}>
             {calls.shape === "bar" ? <PanelRight size={15} /> : <RectangleHorizontal size={15} />}
           </Control>
-          <button
-            type="button"
-            aria-label={t("captions.stopHint")}
-            title={t("captions.stopHint")}
-            disabled={stopping}
-            onClick={stop}
-            className="ml-1 inline-flex h-6 items-center gap-1.5 rounded-md bg-rec px-2 text-xs font-medium text-caption-ink hover:brightness-110 disabled:opacity-50"
-          >
-            <Square size={10} fill="currentColor" />
-            {t("captions.stop")}
-          </button>
+          <StopButton />
         </div>
       </div>
       {calls.shape === "bar" ? (
@@ -175,6 +166,68 @@ function Captions({
         <PanelLines lines={shown} size={calls.textSize} showTranslation={calls.showTranslation} />
       )}
     </div>
+  );
+}
+
+/**
+ * The recording indicator, shown when the call has no captions: a recording
+ * must never go without a clear, constant sign. Its place is not saved: the
+ * captions' saved place has their size.
+ */
+function Indicator({ elapsed }: { elapsed: number }) {
+  const { t } = useI18n();
+  return (
+    <div
+      role="group"
+      aria-label={t("captions.indicator")}
+      title={t("captions.indicator")}
+      className="flex h-full items-center gap-2 rounded-full bg-caption px-4 text-caption-ink"
+      data-tauri-drag-region
+    >
+      {/* Clicks on the time fall through to the drag region. */}
+      <span className="pointer-events-none">
+        <RecordingTime elapsed={elapsed} />
+      </span>
+      <span className="ml-auto">
+        <StopButton />
+      </span>
+    </div>
+  );
+}
+
+/** The pulsing red dot and the elapsed time. */
+function RecordingTime({ elapsed }: { elapsed: number }) {
+  const { t } = useI18n();
+  return (
+    <span role="timer" className="flex items-center gap-1.5 text-xs tabular-nums text-caption-soft" aria-label={t("captions.recording", { time: clock(elapsed) })}>
+      <span className="pulse-soft h-2 w-2 rounded-full bg-rec" />
+      <span aria-hidden>{clock(elapsed)}</span>
+    </span>
+  );
+}
+
+function StopButton() {
+  const { t } = useI18n();
+  const [stopping, setStopping] = useState(false);
+  const stop = () => {
+    setStopping(true);
+    api.stopCall().catch((e: unknown) => {
+      uiLog.error(`captions: stop failed: ${String(e)}`);
+      setStopping(false);
+    });
+  };
+  return (
+    <button
+      type="button"
+      aria-label={t("captions.stopHint")}
+      title={t("captions.stopHint")}
+      disabled={stopping}
+      onClick={stop}
+      className="ml-1 inline-flex h-6 items-center gap-1.5 rounded-md bg-rec px-2 text-xs font-medium text-caption-ink hover:brightness-110 disabled:opacity-50"
+    >
+      <Square size={10} fill="currentColor" />
+      {t("captions.stop")}
+    </button>
   );
 }
 

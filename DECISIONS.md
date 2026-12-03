@@ -196,3 +196,12 @@
 **Revisit if:** Real calls show frequent mid-sentence cuts.
 
 ---
+
+## 2026-12-03 — A recording indicator when a call has no captions
+**Chosen:** A call recorded with captions off (or whose captions could not start) opens the same `captions` window in a compact indicator mode (`captions.html?mode=indicator`): a red dot, the elapsed time and Stop, 260×48 at the top right of the main screen, always on top and over full-screen apps, draggable, closed at stop. Its place is not saved.
+**Alternatives:** Rely on the main window's recording row only; a separate window type for the indicator.
+**Why:** The spec's anti-goal forbids recording without a clear, constant sign, and the main window is usually hidden behind the call. Reusing the captions window keeps one label, one set of permissions and one close path.
+**Trade-offs:** A small floating pill over the call even when the user wanted no captions.
+**Revisit if:** Users find the indicator intrusive, or the OS shows its own constant recording sign.
+
+---

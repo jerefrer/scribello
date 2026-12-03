@@ -50,6 +50,113 @@ impl Drop for StopInProgress<'_> {
     }
 }
 
+/// The call being recorded: none, one starting, or one recording.
+///
+/// The lock inside is only ever held for a moment, never while a call starts
+/// or stops: starting takes seconds (the running transcription is cancelled)
+/// and the main thread (Quit, closing the main window, synchronous commands)
+/// reads the slot, so it must never wait on a call starting.
+pub struct Slot<S> {
+    state: Mutex<SlotState<S>>,
+    settled: Condvar,
+}
+
+enum SlotState<S> {
+    Free,
+    /// Reserved by a start in progress.
+    Starting,
+    Taken(S),
+}
+
+/// What the slot holds, as [`Slot::peek`] sees it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Peek<T> {
+    Free,
+    Starting,
+    Taken(T),
+}
+
+/// The right to fill a reserved slot. Dropped unfilled (the start failed or
+/// panicked), it frees the slot.
+pub struct Reservation<'a, S> {
+    slot: &'a Slot<S>,
+    filled: bool,
+}
+
+impl<S> Default for Slot<S> {
+    fn default() -> Self {
+        Self { state: Mutex::new(SlotState::Free), settled: Condvar::new() }
+    }
+}
+
+impl<S> Slot<S> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, SlotState<S>> {
+        // Every change is a single assignment: the state stays valid even if
+        // a thread panicked while holding the lock.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Reserves the slot for a start; `None` while a call starts or records.
+    pub fn reserve(&self) -> Option<Reservation<'_, S>> {
+        let mut state = self.lock();
+        if !matches!(*state, SlotState::Free) {
+            return None;
+        }
+        *state = SlotState::Starting;
+        Some(Reservation { slot: self, filled: false })
+    }
+
+    /// Whether a call is starting or recording.
+    pub fn is_busy(&self) -> bool {
+        !matches!(*self.lock(), SlotState::Free)
+    }
+
+    /// Looks at the call recording, if any, through `f`.
+    pub fn peek<T>(&self, f: impl FnOnce(&S) -> T) -> Peek<T> {
+        match &*self.lock() {
+            SlotState::Free => Peek::Free,
+            SlotState::Starting => Peek::Starting,
+            SlotState::Taken(s) => Peek::Taken(f(s)),
+        }
+    }
+
+    /// Takes the call recording out of the slot. While one is starting,
+    /// waits for it at most `limit`; `None` if there is still none then.
+    pub fn take(&self, limit: Duration) -> Option<S> {
+        let state = self.lock();
+        let (mut state, _) = self
+            .settled
+            .wait_timeout_while(state, limit, |s| matches!(s, SlotState::Starting))
+            .unwrap_or_else(PoisonError::into_inner);
+        if !matches!(*state, SlotState::Taken(_)) {
+            return None;
+        }
+        match std::mem::replace(&mut *state, SlotState::Free) {
+            SlotState::Taken(s) => Some(s),
+            // Checked just above, under the same lock.
+            _ => None,
+        }
+    }
+}
+
+impl<S> Reservation<'_, S> {
+    /// Puts the started call in the slot.
+    pub fn fill(mut self, session: S) {
+        *self.slot.lock() = SlotState::Taken(session);
+        self.filled = true;
+        self.slot.settled.notify_all();
+    }
+}
+
+impl<S> Drop for Reservation<'_, S> {
+    fn drop(&mut self) {
+        if !self.filled {
+            *self.slot.lock() = SlotState::Free;
+            self.slot.settled.notify_all();
+        }
+    }
+}
+
 /// Whether this machine can capture call audio.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -156,6 +263,134 @@ mod tests {
         // Assert
         assert!(finished);
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn should_count_a_call_starting_as_busy() {
+        // Arrange
+        let slot = Slot::<String>::default();
+
+        // Act
+        let reservation = slot.reserve();
+
+        // Assert
+        assert!(reservation.is_some());
+        assert!(slot.is_busy());
+        assert_eq!(slot.peek(|s| s.clone()), Peek::Starting);
+    }
+
+    #[test]
+    fn should_refuse_a_second_start_while_one_is_starting() {
+        // Arrange
+        let slot = Slot::<String>::default();
+        let _first = slot.reserve();
+
+        // Act
+        let second = slot.reserve();
+
+        // Assert
+        assert!(second.is_none());
+    }
+
+    #[test]
+    fn should_refuse_a_start_while_a_call_is_recording() {
+        // Arrange
+        let slot = Slot::default();
+        slot.reserve().unwrap().fill("call-1".to_string());
+
+        // Act + Assert
+        assert!(slot.reserve().is_none());
+        assert_eq!(slot.peek(|s| s.clone()), Peek::Taken("call-1".to_string()));
+    }
+
+    #[test]
+    fn should_free_the_slot_when_a_start_fails() {
+        // Arrange
+        let slot = Slot::<String>::default();
+        let reservation = slot.reserve().unwrap();
+
+        // Act: the start returned an error before filling the slot
+        drop(reservation);
+
+        // Assert
+        assert!(!slot.is_busy());
+        assert!(slot.reserve().is_some());
+    }
+
+    #[test]
+    fn should_free_the_slot_when_a_start_panics() {
+        // Arrange
+        let slot = std::sync::Arc::new(Slot::<String>::default());
+
+        // Act
+        let starting = slot.clone();
+        let outcome = std::thread::spawn(move || {
+            let _reservation = starting.reserve().unwrap();
+            panic!("start failed");
+        })
+        .join();
+
+        // Assert
+        assert!(outcome.is_err());
+        assert!(!slot.is_busy());
+    }
+
+    #[test]
+    fn should_take_the_call_and_free_the_slot() {
+        // Arrange
+        let slot = Slot::default();
+        slot.reserve().unwrap().fill("call-1".to_string());
+
+        // Act
+        let taken = slot.take(Duration::ZERO);
+
+        // Assert
+        assert_eq!(taken.as_deref(), Some("call-1"));
+        assert!(!slot.is_busy());
+    }
+
+    #[test]
+    fn should_take_nothing_when_no_call_is_recorded() {
+        let slot = Slot::<String>::default();
+        assert_eq!(slot.take(Duration::ZERO), None);
+    }
+
+    #[test]
+    fn should_wait_for_a_call_starting_before_taking_it() {
+        // Arrange
+        let slot = std::sync::Arc::new(Slot::default());
+        let (reserved_tx, reserved) = std::sync::mpsc::channel();
+        let starter = {
+            let slot = slot.clone();
+            std::thread::spawn(move || {
+                let reservation = slot.reserve().unwrap();
+                reserved_tx.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(50));
+                reservation.fill("call-1".to_string());
+            })
+        };
+        reserved.recv().unwrap();
+
+        // Act
+        let taken = slot.take(Duration::from_secs(5));
+
+        // Assert
+        assert_eq!(taken.as_deref(), Some("call-1"));
+        starter.join().unwrap();
+    }
+
+    #[test]
+    fn should_give_up_taking_a_call_that_is_still_starting() {
+        // Arrange
+        let slot = Slot::<String>::default();
+        let _reservation = slot.reserve();
+
+        // Act
+        let taken = slot.take(Duration::from_millis(20));
+
+        // Assert
+        assert_eq!(taken, None);
+        assert!(slot.is_busy());
     }
 
     #[test]

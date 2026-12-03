@@ -15,7 +15,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 use call::capture::MicInfo;
-use call::session::{CallOptions, CallSession};
+use call::session::{CallOptions, CallSession, CallWindow};
+use call::Peek;
 use engine::models::{self, ModelId, Quality};
 use jobs::{JobOptions, Jobs};
 use store::{CallSettings, CaptionShape, Glossary, Meta, Settings, Store, WindowRect};
@@ -24,8 +25,8 @@ pub struct AppState {
     store: Arc<Store>,
     jobs: Jobs,
     download_cancel: Mutex<Option<Arc<AtomicBool>>>,
-    /// The call being recorded, if any.
-    call: Mutex<Option<CallSession>>,
+    /// The call being recorded or starting, if any.
+    call: call::Slot<CallSession>,
     /// Calls taken out of `call` whose recording is still being finished.
     stopping: call::Stopping,
     /// A sample glossary (Buddhist vocabulary) the user can load to see how it works.
@@ -106,7 +107,13 @@ fn transcribe_entry(state: State<AppState>, id: String, options: JobOptions) -> 
 }
 
 fn is_recording(state: &AppState, id: &str) -> CmdResult<bool> {
-    Ok(state.call.lock().map_err(err)?.as_ref().is_some_and(|c| c.id() == id))
+    Ok(match state.call.peek(|c| c.id() == id) {
+        Peek::Free => false,
+        Peek::Taken(same) => same,
+        // The starting call's entry is saved as recording before it is in
+        // the slot; read once the slot's lock is released.
+        Peek::Starting => state.store.meta(id).is_ok_and(|m| m.status == store::Status::Recording),
+    })
 }
 
 #[tauri::command]
@@ -219,27 +226,43 @@ fn call_microphones() -> CmdResult<Vec<MicInfo>> {
 }
 
 /// Async so waiting for a cancelled transcription stays off the main thread.
+///
+/// The slot is only reserved while the call starts, never locked: Quit and
+/// closing the main window read it on the main thread, and opening the
+/// window below waits for the main thread.
 #[tauri::command]
 async fn start_call(app: AppHandle, state: State<'_, AppState>, options: CallOptions) -> CmdResult<Meta> {
-    let mut call = state.call.lock().map_err(err)?;
-    if call.is_some() {
-        return Err("A call is already being recorded.".into());
-    }
+    let reservation = state.call.reserve().ok_or("A call is already being recorded.")?;
+    // A failure drops the reservation, which frees the slot.
     let (session, meta) = CallSession::start(&app, &state.store, &state.jobs, options).map_err(|e| format!("{e:#}"))?;
-    *call = Some(session);
+    let window = session.window();
+    reservation.fill(session);
+    // The call goes on without the window; its captions are still saved.
+    if let Err(e) = open_captions_window(&app, &state.store.settings().calls, window) {
+        log::warn!("could not open the call's window: {e}");
+    }
+    // A Stop that came while the window opened found no window to close.
+    // A new call recording reuses the window it found open, and one still
+    // starting opens its own.
+    if matches!(state.call.peek(|_| ()), Peek::Free) {
+        close_captions_window(&app);
+    }
     Ok(meta)
 }
+
+/// How long stopping waits for a call still starting (cancelling the
+/// running transcription can take seconds).
+const START_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[tauri::command]
 async fn stop_call(state: State<'_, AppState>) -> CmdResult<Meta> {
     // Marked as stopping before the session leaves `call`, so quitting
     // meanwhile always sees one or the other and waits (see `run`).
-    let (session, _stop_in_progress) = {
-        let mut call = state.call.lock().map_err(err)?;
-        let session = call.take().ok_or("No call is being recorded.")?;
-        (session, state.stopping.begin())
-    };
-    session.stop().map_err(|e| format!("{e:#}"))
+    let stop_in_progress = state.stopping.begin();
+    let session = state.call.take(START_WAIT).ok_or("No call is being recorded.")?;
+    let stopped = session.stop().map_err(|e| format!("{e:#}"));
+    drop(stop_in_progress);
+    stopped
 }
 
 /// How long quitting waits for a stop in progress: past the captions drain
@@ -249,16 +272,19 @@ const EXIT_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 /// Label of the live captions window (captions.html).
 const CAPTIONS_WINDOW: &str = "captions";
 
-/// Opens the live captions window where it was last left, or where its shape
-/// opens by default on the main screen. Called by the call session.
-pub(crate) fn open_captions_window(app: &AppHandle, calls: &CallSettings) -> tauri::Result<()> {
+/// Opens the call's floating window: the live captions where they were last
+/// left (or where their shape opens by default on the main screen), or the
+/// small recording indicator when there are no captions. Called once the
+/// call is stored, never while holding the app state's locks: it waits for
+/// the main thread.
+pub(crate) fn open_captions_window(app: &AppHandle, calls: &CallSettings, mode: CallWindow) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window(CAPTIONS_WINDOW) {
         return window.show();
     }
     let monitors: Vec<WindowRect> = app.available_monitors()?.iter().map(logical_work_area).collect();
     let main = app.primary_monitor()?.map(|m| logical_work_area(&m)).or_else(|| monitors.first().copied());
-    let rect = captions_rect(calls, main, &monitors);
-    let window = WebviewWindowBuilder::new(app, CAPTIONS_WINDOW, WebviewUrl::App("captions.html".into()))
+    let spec = call_window_spec(mode, calls, main, &monitors);
+    let window = WebviewWindowBuilder::new(app, CAPTIONS_WINDOW, WebviewUrl::App(spec.url.into()))
         .title("Scribello")
         .decorations(false)
         .transparent(true)
@@ -266,13 +292,13 @@ pub(crate) fn open_captions_window(app: &AppHandle, calls: &CallSettings) -> tau
         .always_on_top(true)
         .visible_on_all_workspaces(true)
         .skip_taskbar(true)
-        .resizable(true)
+        .resizable(spec.resizable)
         // Opening must not take the keyboard away from the call.
         .focused(false)
         .accept_first_mouse(true)
-        .min_inner_size(240.0, 90.0)
-        .inner_size(rect.width, rect.height)
-        .position(rect.x, rect.y)
+        .min_inner_size(spec.min_size.0, spec.min_size.1)
+        .inner_size(spec.rect.width, spec.rect.height)
+        .position(spec.rect.x, spec.rect.y)
         .build()?;
     #[cfg(target_os = "macos")]
     {
@@ -293,6 +319,48 @@ pub(crate) fn close_captions_window(app: &AppHandle) {
     }
 }
 
+/// How the call's window opens.
+#[derive(Debug, PartialEq)]
+struct CallWindowSpec {
+    /// The page, with the mode CaptionsApp reads (src/captions/main.tsx).
+    url: &'static str,
+    rect: WindowRect,
+    resizable: bool,
+    min_size: (f64, f64),
+}
+
+/// Size of the recording indicator, in logical pixels.
+const INDICATOR_SIZE: (f64, f64) = (260.0, 48.0);
+
+fn call_window_spec(mode: CallWindow, calls: &CallSettings, main: Option<WindowRect>, monitors: &[WindowRect]) -> CallWindowSpec {
+    match mode {
+        CallWindow::Captions => CallWindowSpec {
+            url: "captions.html",
+            rect: captions_rect(calls, main, monitors),
+            resizable: true,
+            min_size: (240.0, 90.0),
+        },
+        // Not where the captions were left: that place has their size.
+        CallWindow::Indicator => CallWindowSpec {
+            url: "captions.html?mode=indicator",
+            rect: indicator_rect(main.unwrap_or(FALLBACK_WORK_AREA)),
+            resizable: false,
+            min_size: INDICATOR_SIZE,
+        },
+    }
+}
+
+/// No screen reported at all: a plausible laptop work area.
+const FALLBACK_WORK_AREA: WindowRect = WindowRect { x: 0.0, y: 25.0, width: 1440.0, height: 875.0 };
+
+/// The recording indicator: at the top right of the work area, where the
+/// captions panel opens.
+fn indicator_rect(area: WindowRect) -> WindowRect {
+    const MARGIN: f64 = 24.0;
+    let (width, height) = INDICATOR_SIZE;
+    WindowRect { x: area.x + area.width - width - MARGIN, y: area.y + MARGIN, width, height }
+}
+
 /// A monitor's work area (without menu bar and Dock), in logical pixels.
 fn logical_work_area(monitor: &tauri::Monitor) -> WindowRect {
     let (area, scale) = (monitor.work_area(), monitor.scale_factor());
@@ -310,8 +378,7 @@ fn captions_rect(calls: &CallSettings, main: Option<WindowRect>, monitors: &[Win
     if let Some(saved) = calls.window.filter(|w| monitors.iter().any(|m| overlaps(w, m))) {
         return saved;
     }
-    // No screen reported at all: a plausible laptop work area.
-    let area = main.unwrap_or(WindowRect { x: 0.0, y: 25.0, width: 1440.0, height: 875.0 });
+    let area = main.unwrap_or(FALLBACK_WORK_AREA);
     default_captions_rect(calls.shape, area)
 }
 
@@ -388,8 +455,10 @@ fn menu_with_safe_quit(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
     Ok(menu)
 }
 
+/// Whether a call is recording or starting. Runs on the main thread: only
+/// ever holds the slot's lock for a moment (see `start_call`).
 fn call_running(app: &AppHandle) -> bool {
-    app.try_state::<AppState>().is_some_and(|s| s.call.lock().map(|c| c.is_some()).unwrap_or(false))
+    app.try_state::<AppState>().is_some_and(|s| s.call.is_busy())
 }
 
 /// Quits at once, unless a call is being recorded: then the main window asks
@@ -554,7 +623,7 @@ pub fn run() {
                 store,
                 jobs,
                 download_cancel: Mutex::new(None),
-                call: Mutex::new(None),
+                call: call::Slot::default(),
                 stopping: call::Stopping::default(),
                 example_glossary,
             });
@@ -596,9 +665,9 @@ pub fn run() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 if let Some(state) = app.try_state::<AppState>() {
-                    // Finishes call.wav before the queue and the model go.
-                    let session = state.call.lock().ok().and_then(|mut c| c.take());
-                    if let Some(session) = session {
+                    // Finishes call.wav before the queue and the model go. A
+                    // call still starting does not need the main thread.
+                    if let Some(session) = state.call.take(EXIT_STOP_WAIT) {
                         if let Err(e) = session.stop() {
                             log::error!("could not stop the call at exit: {e:#}");
                         }
@@ -652,5 +721,43 @@ mod tests {
 
         // Assert
         assert_eq!(rect, default_captions_rect(CaptionShape::Panel, LAPTOP));
+    }
+
+    #[test]
+    fn should_open_the_captions_page_where_the_captions_were_left() {
+        // Arrange
+        let saved = WindowRect { x: 100.0, y: 600.0, width: 700.0, height: 120.0 };
+        let calls = CallSettings { window: Some(saved), ..CallSettings::default() };
+
+        // Act
+        let spec = call_window_spec(CallWindow::Captions, &calls, Some(LAPTOP), &[LAPTOP]);
+
+        // Assert
+        assert_eq!((spec.url, spec.rect, spec.resizable), ("captions.html", saved, true));
+    }
+
+    #[test]
+    fn should_open_a_small_indicator_at_the_top_right_without_captions() {
+        // Arrange: the captions' own place must not size the indicator
+        let saved = WindowRect { x: 100.0, y: 600.0, width: 700.0, height: 120.0 };
+        let calls = CallSettings { window: Some(saved), ..CallSettings::default() };
+
+        // Act
+        let spec = call_window_spec(CallWindow::Indicator, &calls, Some(LAPTOP), &[LAPTOP]);
+
+        // Assert
+        assert_eq!(spec.url, "captions.html?mode=indicator");
+        assert_eq!(spec.rect, WindowRect { x: 1440.0 - 260.0 - 24.0, y: 49.0, width: 260.0, height: 48.0 });
+        assert!(!spec.resizable);
+        assert_eq!(spec.min_size, (260.0, 48.0));
+    }
+
+    #[test]
+    fn should_open_the_indicator_on_a_plausible_screen_when_none_is_reported() {
+        // Act
+        let spec = call_window_spec(CallWindow::Indicator, &CallSettings::default(), None, &[]);
+
+        // Assert
+        assert_eq!(spec.rect, indicator_rect(FALLBACK_WORK_AREA));
     }
 }
