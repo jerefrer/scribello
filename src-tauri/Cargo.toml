@@ -42,6 +42,13 @@ percent-encoding = "2"
 sys-locale = "0.3"
 tauri-plugin-log = "2"
 cpal = "0.18.2"
+# Live caption translation (Opus-MT through candle's Marian model). Exact pins:
+# candle changes its APIs between minor versions. tokenizers uses the pure-Rust
+# regex engine to avoid building oniguruma (C) on every platform.
+candle-core = "=0.11.1"
+candle-nn = "=0.11.1"
+candle-transformers = "=0.11.1"
+tokenizers = { version = "=0.22.2", default-features = false, features = ["fancy-regex"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.16", features = ["metal"] }

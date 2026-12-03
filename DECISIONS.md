@@ -124,3 +124,21 @@
 **Revisit if:** cpal's loopback proves unreliable on real calls, or the 14.6 floor excludes too many users.
 
 ---
+
+## 2026-12-03 — Translate captions with Opus-MT on candle, on the CPU
+**Chosen:** Helsinki-NLP Opus-MT (Marian) models run by candle 0.11.1 (`candle-transformers`' Marian model), greedy decoding on the CPU, float16 weights loaded as float32, tokenizers converted once offline (`scripts/convert-translation-model.py`) and read by `tokenizers` 0.22.2 built with the pure-Rust regex engine. Pairs: en→fr, es, de, it, nl, ru on single-pair models; en→pt on `opus-mt-en-ROMANCE` with its `>>pt<<` token. Chinese is left out.
+**Alternatives:** CTranslate2 through `ct2rs` (faster, but a C++ build on three CI platforms); candle's `metal` feature; building the tokenizers in the app from the `.spm` files (candle's newer `spm.rs`); oniguruma, `tokenizers`' default regex engine; the larger `opus-mt-tc-big-en-pt`.
+**Why:** Measured on 30 original spoken-style sentences (`scripts/translation-check.md`): median 165–201 ms per sentence on an M-series CPU, under the 300 ms budget, and 26 to 29 of 30 meanings right for the seven pairs kept; Chinese scored 25/30 (it rendered "impermanence" as its opposite). Metal was 2.6 times faster on its own (69 ms) but needs about 5 s to load and would share the GPU with the live Whisper model. Float16 storage halves the download (about 150 MB a pair); on en-fr, 29 of 30 outputs were identical to the float32 weights' and the 30th was an equally correct rewording. Offline tokenizer conversion keeps a protobuf reader out of the app; the converted tokenizers give the same pieces as SentencePiece on every test sentence. The pure-Rust regex engine avoids compiling a C library on every platform and gave identical output. No single-pair English→Portuguese model exists; the multi-target one works with a sentence-initial token, which the converter adds as a special token.
+**Trade-offs:** Translation competes with the rest of the app for CPU cores. Real teaching sentences are longer than the fixture: a local sample of the owner's recordings took a median of 274 ms (p90 406 ms) and got 17 of 25 right in French, mostly missing Vajrayana terms ("empowerment"). Portuguese output mixes European and Brazilian forms. Dutch and Russian sit exactly on the 26/30 threshold and were judged by a language model, not native readers.
+**Revisit if:** Translations lag behind captions on real calls (then try Metal, or `ct2rs`), a native reader rejects Dutch or Russian, or a glossary for translation terms becomes necessary.
+
+---
+
+## 2026-12-03 — Host converted translation models as GitHub release assets
+**Chosen:** One uncompressed `.tar` per pair (`opus-mt-en-<code>.tar`, holding `model.safetensors`, `config.json`, `tokenizer-source.json`, `tokenizer-target.json` at its root) as assets of a `jerefrer/scribello` release tagged `models-translation-v1`. PENDING publication by the owner: the files are built but not uploaded.
+**Alternatives:** Four separate assets per pair; a compressed `.tar.bz2` (like the speaker segmentation model); a Hugging Face repo of our own; converting in the app from the original Hugging Face files.
+**Why:** The existing downloader fetches one URL with resume and a fixed size per model, and already depends on the `tar` crate: one file per pair keeps one size, one progress bar and one resumable `.part`, and the pair installs at once by unpacking into its directory. Compression saves only 8 % on float16 weights and would slow installation. A release under the app's own repository needs no new account or service, and the converted files are not on Hugging Face in this form.
+**Trade-offs:** Unpacking needs a small "extract the whole archive into a directory" step next to the existing single-member extraction. Release assets count against nothing, but a new model version needs a new tag. The CC-BY 4.0 attribution (the upstream OPUS-MT licence; some model cards say Apache-2.0) must be shown in the app's credits.
+**Revisit if:** GitHub release downloads prove unreliable for users, or the models are updated often.
+
+---
