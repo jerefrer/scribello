@@ -19,6 +19,7 @@ import { useGlobalShortcuts } from "../editor/useGlobalShortcuts";
 import { useMediaKeys } from "../editor/mediaSession";
 import { usePlayer } from "../editor/usePlayer";
 import { Button, Modal, Popover, ProgressBar } from "./ui";
+import { RecordingView } from "./CallRecording";
 
 export function TranscriptView({ id, find }: { id: string; find?: string }) {
   const { transcripts, live } = useApp();
@@ -30,6 +31,8 @@ export function TranscriptView({ id, find }: { id: string; find?: string }) {
     case "running":
     case "queued":
       return <ProgressView meta={meta} job={live[id]} />;
+    case "recording":
+      return <RecordingView meta={meta} />;
     default:
       return <StoppedView meta={meta} />;
   }
@@ -207,10 +210,13 @@ function DeleteButton({ meta }: { meta: Meta }) {
 function DeleteDialog({ meta, open, onClose }: { meta: Meta; open: boolean; onClose: () => void }) {
   const { t } = useI18n();
   const { removeTranscript } = useApp();
+  const [error, setError] = useState<string | null>(null);
   return (
     <Modal open={open} onClose={onClose} width={400}>
       <div className="p-6">
         <p className="text-[14.5px] leading-relaxed">{t("delete.confirm", { title: meta.title })}</p>
+        {/* The backend refuses while the entry is being recorded, for one. */}
+        {error && <p className="mt-3 text-[13px] text-danger">{t("delete.failed", { error })}</p>}
         <div className="mt-6 flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>
             {t("delete.no")}
@@ -218,8 +224,12 @@ function DeleteDialog({ meta, open, onClose }: { meta: Meta; open: boolean; onCl
           <Button
             variant="danger"
             onClick={async () => {
-              await api.deleteTranscript(meta.id);
-              removeTranscript(meta.id);
+              try {
+                await api.deleteTranscript(meta.id);
+                removeTranscript(meta.id);
+              } catch (e) {
+                setError(String(e));
+              }
             }}
           >
             {t("delete.yes")}

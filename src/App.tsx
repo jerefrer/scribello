@@ -10,6 +10,8 @@ import { NewTranscriptionDialog } from "./components/NewTranscriptionDialog";
 import { TranscriptView } from "./components/TranscriptView";
 import { GlossaryPage } from "./components/GlossaryPage";
 import { SettingsPage } from "./components/SettingsPage";
+import { RecordCallSheet } from "./components/RecordCallDialog";
+import { CallFailureSheet, QuitGuard } from "./components/CallRecording";
 
 export default function App() {
   const { info } = useApp();
@@ -70,6 +72,9 @@ function Shell() {
         {view.kind === "settings" && <SettingsPage />}
       </main>
       <NewTranscriptionDialog />
+      <RecordCallSheet />
+      <CallFailureSheet />
+      <QuitGuard />
       {dragging && ready && (
         <div className="pointer-events-none fixed inset-3 z-40 flex items-center justify-center rounded-[22px] border-2 border-dashed border-accent bg-[rgb(251_248_243/0.88)]">
           <div className="fade-in flex flex-col items-center gap-3 text-accent">

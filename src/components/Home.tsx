@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, CheckCircle2, Download as DownloadIcon, FileAudio, Lock } from "lucide-react";
+import { Check, CheckCircle2, Download as DownloadIcon, FileAudio, Lock, Phone } from "lucide-react";
 import type { Quality } from "../lib/api";
 import { humanDuration } from "../lib/format";
 import { useI18n, type Key } from "../lib/i18n";
 import { acceleratorLabel } from "../lib/shortcuts";
 import icon from "../assets/icon.png";
 import { useApp } from "../state";
-import { pickAudioFiles } from "./Sidebar";
+import { callUnavailable, pickAudioFiles } from "./Sidebar";
 import { Button, ProgressBar } from "./ui";
 import { api } from "../lib/api";
 
@@ -39,7 +39,8 @@ export function Home() {
 
 function DropZone({ justInstalled }: { justInstalled: boolean }) {
   const { t } = useI18n();
-  const { setPendingFiles } = useApp();
+  const { setPendingFiles, callSupport, recording, setRecordSheetOpen } = useApp();
+  const callReason = callUnavailable(t, callSupport, !!recording);
   return (
     <div className="fade-in w-full max-w-[560px]">
       {justInstalled && (
@@ -65,6 +66,13 @@ function DropZone({ justInstalled }: { justInstalled: boolean }) {
         </span>
         <span className="mt-4 text-xs text-muted">{t("home.formats")}</span>
       </button>
+      <div className="mt-4 flex flex-col items-center">
+        <Button disabled={!!callReason} title={callReason ?? undefined} onClick={() => setRecordSheetOpen(true)}>
+          <Phone size={15} strokeWidth={1.9} />
+          {t("app.recordCall")}
+        </Button>
+        {callReason && <p className="mt-2 max-w-[420px] text-center text-xs leading-relaxed text-muted">{callReason}</p>}
+      </div>
       <p className="mt-6 flex items-center justify-center gap-2 text-[13px] text-muted">
         <Lock size={13} />
         {t("home.private")}

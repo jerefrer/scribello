@@ -161,6 +161,15 @@ mockIPC((cmd, args) => {
         .filter((m) => m.status === "done")
         .map((m) => ({ id: m.id, before: "…" + text.slice(Math.max(0, i - 40), i), matched: text.slice(i, i + q.length), after: text.slice(i + q.length, i + q.length + 40) + "…" }));
     }
+    case "call_support":
+      return { kind: "ready" };
+    case "call_microphones":
+      return [{ id: "built-in", name: "MacBook Pro Microphone", isDefault: true }];
+    case "translation_targets":
+      return [
+        { code: "fr", name: "French", installed: true, size: 156_866_560 },
+        { code: "es", name: "Spanish", installed: false, size: 163_082_240 },
+      ];
     case "plugin:event|listen":
       return Math.floor(Math.random() * 1e6);
     default:

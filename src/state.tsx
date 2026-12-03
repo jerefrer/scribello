@@ -1,7 +1,7 @@
 // App-wide state: the library, live job progress, model downloads, navigation.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, events, type AppInfo, type CallSettings, type JobOptions, type Meta, type Quality, type Settings, type Stage, type Word } from "./lib/api";
+import { api, events, type AppInfo, type CallOptions, type CallSettings, type JobOptions, type Meta, type Quality, type Settings, type Stage, type Support, type Word } from "./lib/api";
 import { uiLog } from "./lib/log";
 
 export type View =
@@ -36,6 +36,29 @@ export interface Download {
   active: boolean;
 }
 
+/** A translation model download, from the "record a call" sheet. */
+export interface TranslationDownload {
+  code: string;
+  received: number;
+  total: number;
+  error: string | null;
+  active: boolean;
+}
+
+/** A recorded call offered for full transcription. */
+export interface PendingCall {
+  entry: Meta;
+  /** Languages chosen when the call started; empty means any. */
+  languages: string[];
+  /** Explain, right after a call, why a full transcription is worth it. */
+  hint: boolean;
+}
+
+/** Why a call could not be recorded, to show the user. */
+export interface CallFailure {
+  message: string;
+}
+
 interface AppState {
   info: AppInfo | null;
   transcripts: Meta[];
@@ -46,6 +69,8 @@ interface AppState {
   setPendingFiles: (f: string[] | null) => void;
   refresh: () => Promise<void>;
   submit: (paths: string[], options: JobOptions) => Promise<void>;
+  /** Queues the full transcription of a recorded call, and opens it. */
+  transcribeEntry: (id: string, options: JobOptions) => Promise<void>;
   updateMeta: (m: Meta) => void;
   removeTranscript: (id: string) => void;
   download: Download | null;
@@ -54,6 +79,22 @@ interface AppState {
   saveSettings: (s: Settings) => Promise<void>;
   /** Changes only the call settings `patch` names. */
   saveCallSettings: (patch: Partial<CallSettings>) => Promise<void>;
+  /** Whether this machine can record calls; null until known. */
+  callSupport: Support | null;
+  /** The entry being recorded, if any. */
+  recording: Meta | null;
+  recordSheetOpen: boolean;
+  setRecordSheetOpen: (open: boolean) => void;
+  /** Starts recording; throws the backend's message if it cannot. */
+  startCall: (options: CallOptions, languages: string[]) => Promise<void>;
+  stopCall: () => Promise<void>;
+  pendingCall: PendingCall | null;
+  setPendingCall: (p: PendingCall | null) => void;
+  callFailure: CallFailure | null;
+  setCallFailure: (f: CallFailure | null) => void;
+  translationDownload: TranslationDownload | null;
+  /** False if it failed, was cancelled, or another download is running. */
+  startTranslationDownload: (code: string) => Promise<boolean>;
 }
 
 const Ctx = createContext<AppState | null>(null);
@@ -70,6 +111,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [download, setDownload] = useState<Download | null>(null);
   const downloadRef = useRef(download);
   downloadRef.current = download;
+  const [translationDownload, setTranslationDownload] = useState<TranslationDownload | null>(null);
+  const translationDownloadRef = useRef(translationDownload);
+  translationDownloadRef.current = translationDownload;
+  const [callSupport, setCallSupport] = useState<Support | null>(null);
+  const [recordSheetOpen, setRecordSheetOpen] = useState(false);
+  const [pendingCall, setPendingCall] = useState<PendingCall | null>(null);
+  const [callFailure, setCallFailure] = useState<CallFailure | null>(null);
+  const transcriptsRef = useRef(transcripts);
+  transcriptsRef.current = transcripts;
+  /** Languages chosen in the sheet for the call being recorded. */
+  const callLanguages = useRef<string[]>([]);
 
   const refresh = useCallback(async () => {
     const [i, list] = await Promise.all([api.appInfo(), api.listTranscripts()]);
@@ -79,9 +131,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     refresh();
+    api.callSupport().then(setCallSupport, (e: unknown) => {
+      uiLog.error(`call support unknown: ${String(e)}`);
+      setCallSupport({ kind: "unsupported", reason: String(e) });
+    });
     const subs = [
       events.onJobStatus((m) => {
         uiLog.info(`job ${m.id} status ${m.status}`);
+        // A call just ended, from this window or the captions window.
+        const before = transcriptsRef.current.find((x) => x.id === m.id);
+        if (before?.status === "recording" && m.status === "done") {
+          setPendingCall({ entry: m, languages: callLanguages.current, hint: true });
+        } else if (before?.status === "recording" && m.status === "failed") {
+          setCallFailure({ message: m.error ?? "" });
+        }
         setTranscripts((list) => {
           const i = list.findIndex((x) => x.id === m.id);
           if (i < 0) return [m, ...list];
@@ -136,14 +199,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }),
       // The captions window changes them too: keep this copy current.
       events.onCallSettings((calls) => setInfo((i) => (i ? { ...i, settings: { ...i.settings, calls } } : i))),
-      events.onDownload((p) => setDownload((d) => (d ? { ...d, received: p.received, total: p.total } : d))),
+      // One download at a time (see the starts below): the active one gets it.
+      events.onDownload((p) => {
+        setDownload((d) => (d?.active ? { ...d, received: p.received, total: p.total } : d));
+        setTranslationDownload((d) => (d?.active ? { ...d, received: p.received, total: p.total } : d));
+      }),
     ];
     return () => subs.forEach((s) => s.then((un) => un()));
   }, [refresh]);
 
   const startDownload = useCallback(
     async (quality: Quality) => {
-      if (downloadRef.current?.active) return false;
+      if (downloadRef.current?.active || translationDownloadRef.current?.active) return false;
       setDownload({ quality, received: 0, total: 0, error: null, active: true });
       try {
         await api.downloadModels(quality);
@@ -160,6 +227,39 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [refresh],
   );
 
+  const startTranslationDownload = useCallback(async (code: string) => {
+    // They share the backend's progress event and cancel switch.
+    if (downloadRef.current?.active || translationDownloadRef.current?.active) return false;
+    setTranslationDownload({ code, received: 0, total: 0, error: null, active: true });
+    try {
+      await api.downloadTranslation(code);
+      setTranslationDownload(null);
+      return true;
+    } catch (e) {
+      const msg = String(e);
+      setTranslationDownload(msg === "cancelled" ? null : { code, received: 0, total: 0, error: msg, active: false });
+      return false;
+    }
+  }, []);
+
+  const startCall = useCallback(async (options: CallOptions, languages: string[]) => {
+    callLanguages.current = languages;
+    const m = await api.startCall(options);
+    setTranscripts((list) => (list.some((x) => x.id === m.id) ? list : [m, ...list]));
+  }, []);
+
+  const stopCall = useCallback(async () => {
+    try {
+      // The entry's new status arrives as an event, which opens what follows.
+      await api.stopCall();
+    } catch (e) {
+      uiLog.error(`stop call failed: ${String(e)}`);
+      setCallFailure({ message: String(e) });
+    }
+  }, []);
+
+  const recording = useMemo(() => transcripts.find((m) => m.status === "recording") ?? null, [transcripts]);
+
   const submit = useCallback(async (paths: string[], options: JobOptions) => {
     let first: Meta | null = null;
     for (const p of paths) {
@@ -168,6 +268,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setTranscripts((list) => (list.some((x) => x.id === m.id) ? list : [m, ...list]));
     }
     if (first) setView({ kind: "transcript", id: first.id });
+  }, []);
+
+  const transcribeEntry = useCallback(async (id: string, options: JobOptions) => {
+    const m = await api.transcribeEntry(id, options);
+    setTranscripts((list) => list.map((x) => (x.id === m.id ? m : x)));
+    setView({ kind: "transcript", id: m.id });
   }, []);
 
   const updateMeta = useCallback((m: Meta) => {
@@ -201,14 +307,51 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setPendingFiles,
       refresh,
       submit,
+      transcribeEntry,
       updateMeta,
       removeTranscript,
       download,
       startDownload,
       saveSettings,
       saveCallSettings,
+      callSupport,
+      recording,
+      recordSheetOpen,
+      setRecordSheetOpen,
+      startCall,
+      stopCall,
+      pendingCall,
+      setPendingCall,
+      callFailure,
+      setCallFailure,
+      translationDownload,
+      startTranslationDownload,
     }),
-    [info, transcripts, live, view, pendingFiles, refresh, submit, updateMeta, removeTranscript, download, startDownload, saveSettings, saveCallSettings],
+    [
+      info,
+      transcripts,
+      live,
+      view,
+      pendingFiles,
+      refresh,
+      submit,
+      transcribeEntry,
+      updateMeta,
+      removeTranscript,
+      download,
+      startDownload,
+      saveSettings,
+      saveCallSettings,
+      callSupport,
+      recording,
+      recordSheetOpen,
+      startCall,
+      stopCall,
+      pendingCall,
+      callFailure,
+      translationDownload,
+      startTranslationDownload,
+    ],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -128,6 +128,16 @@ export interface MicInfo {
   isDefault: boolean;
 }
 
+/** A language live captions can be translated into, and its model. */
+export interface TranslationTarget {
+  code: string;
+  /** English name; the interface shows its own. */
+  name: string;
+  installed: boolean;
+  /** Download size, in bytes. */
+  size: number;
+}
+
 /** What the "record a call" sheet sends. */
 export interface CallOptions {
   recordMic: boolean;
@@ -174,6 +184,8 @@ export const api = {
   startTranscription: (path: string, options: JobOptions) =>
     invoke<Meta>("start_transcription", { path, options }),
   cancelTranscription: (id: string) => invoke<void>("cancel_transcription", { id }),
+  /** Queues the full transcription of an entry already in the library (a recorded call). */
+  transcribeEntry: (id: string, options: JobOptions) => invoke<Meta>("transcribe_entry", { id, options }),
   retryTranscription: (id: string) => invoke<Meta>("retry_transcription", { id }),
   deleteTranscript: (id: string) => invoke<void>("delete_transcript", { id }),
   updateMeta: (
@@ -192,7 +204,12 @@ export const api = {
   /** Changes only the call settings named in `patch`; returns them as saved. */
   setCallSettings: (patch: Partial<CallSettings>) => invoke<CallSettings>("set_call_settings", { patch }),
   downloadModels: (quality: Quality) => invoke<void>("download_models", { quality }),
+  /** Also cancels a translation model download. */
   cancelDownload: () => invoke<void>("cancel_download"),
+  translationTargets: () => invoke<TranslationTarget[]>("translation_targets"),
+  /** Reports progress with the same `download` event as `downloadModels`. */
+  downloadTranslation: (code: string) => invoke<void>("download_translation", { code }),
+  deleteTranslation: (code: string) => invoke<void>("delete_translation", { code }),
   initialFiles: () => invoke<string[]>("initial_files"),
   writeFile: (path: string, bytes: Uint8Array) =>
     invoke<void>("write_file", { path, bytes: Array.from(bytes) }),
@@ -219,6 +236,8 @@ export const events = {
   /** Each second while a call is recorded: seconds since it started. */
   onCallTick: (cb: (id: string, elapsed: number) => void): Promise<UnlistenFn> =>
     listen<{ id: string; elapsed: number }>("call-tick", (e) => cb(e.payload.id, e.payload.elapsed)),
+  /** Quit, or closing the main window, while a call is recorded: the main window asks first. */
+  onQuitRequested: (cb: () => void): Promise<UnlistenFn> => listen("quit-requested", () => cb()),
   onCaption: (cb: (c: Caption) => void): Promise<UnlistenFn> => listen<Caption>("caption", (e) => cb(e.payload)),
   onCaptionTranslation: (cb: (t: CaptionTranslation) => void): Promise<UnlistenFn> =>
     listen<CaptionTranslation>("caption-translation", (e) => cb(e.payload)),

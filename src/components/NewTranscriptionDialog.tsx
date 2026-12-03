@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, FileAudio } from "lucide-react";
+import { ChevronRight, FileAudio, Phone } from "lucide-react";
 import type { Quality } from "../lib/api";
-import { fileName } from "../lib/format";
+import { fileName, humanDuration } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { useApp } from "../state";
 import { gb, MODEL_SIZE } from "./Home";
@@ -11,7 +11,8 @@ import { Button, Field, Modal, ProgressBar, Segmented, Toggle } from "./ui";
 type SpeakerChoice = "auto" | "1" | "2" | "3" | "4" | "5";
 
 export function NewTranscriptionDialog() {
-  const { pendingFiles, setPendingFiles, info, submit, startDownload, download, saveSettings } = useApp();
+  const { pendingFiles, setPendingFiles, pendingCall, setPendingCall, info, submit, transcribeEntry, startDownload, download, saveSettings } =
+    useApp();
   const { t, lang } = useI18n();
   const [languages, setLanguages] = useState<string[]>([]);
   const [speakers, setSpeakers] = useState<SpeakerChoice>("auto");
@@ -20,17 +21,23 @@ export function NewTranscriptionDialog() {
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  // Each new batch starts from the user's defaults.
+  // Each new batch starts from the user's defaults; a call, from the languages it was recorded with.
   useEffect(() => {
-    if (!pendingFiles || !info) return;
-    setLanguages(info.settings.languages);
+    if (!(pendingFiles || pendingCall) || !info) return;
+    if (pendingCall) {
+      const chosen = pendingCall.languages.length ? pendingCall.languages : pendingCall.entry.options.languages;
+      setLanguages(chosen);
+    } else {
+      setLanguages(info.settings.languages);
+    }
     setSpeakers(info.settings.speakers ? (String(info.settings.speakers) as SpeakerChoice) : "auto");
     setQuality(info.settings.quality);
     setBusy(false);
-  }, [pendingFiles, info]);
+  }, [pendingFiles, pendingCall, info]);
 
-  if (!pendingFiles || !info) return null;
-  const close = () => !busy && setPendingFiles(null);
+  if (!(pendingFiles || pendingCall) || !info) return null;
+  // Dismissing a call keeps its recording and its draft, to transcribe later.
+  const close = () => !busy && (pendingCall ? setPendingCall(null) : setPendingFiles(null));
   const needsDownload = !info.installed[quality] || !info.installed.speakers;
 
   const start = async () => {
@@ -40,26 +47,45 @@ export function NewTranscriptionDialog() {
       return;
     }
     const speakerCount = speakers === "auto" ? null : Number(speakers);
-    await submit(pendingFiles, { languages, speakers: speakerCount, quality, useGlossary });
+    const options = { languages, speakers: speakerCount, quality, useGlossary };
+    if (pendingCall) await transcribeEntry(pendingCall.entry.id, options);
+    else if (pendingFiles) await submit(pendingFiles, options);
     // The next recording is often of the same kind: offer the same count.
     if (speakerCount !== info.settings.speakers) await saveSettings({ ...info.settings, speakers: speakerCount });
     setBusy(false);
     setPendingFiles(null);
+    setPendingCall(null);
   };
 
   return (
     <Modal open onClose={close}>
       <div className="p-7">
-        <h2 className="font-serif text-[22px] font-medium tracking-tight">{t("new.title")}</h2>
+        <h2 className="font-serif text-[22px] font-medium tracking-tight">{t(pendingCall ? "new.callTitle" : "new.title")}</h2>
+        {pendingCall?.hint && <p className="mt-2 text-[13.5px] leading-relaxed text-ink-soft">{t("new.callHint")}</p>}
 
         <div className="mt-4 flex items-center gap-3 rounded-xl bg-sunk px-3.5 py-3">
-          <FileAudio size={18} className="flex-none text-accent" strokeWidth={1.8} />
-          <div className="min-w-0 text-sm">
-            <div className="truncate font-medium">{fileName(pendingFiles[0])}</div>
-            {pendingFiles.length > 1 && (
-              <div className="text-xs text-muted">+ {t("new.files", { n: pendingFiles.length - 1 })}</div>
-            )}
-          </div>
+          {pendingCall ? (
+            <>
+              <Phone size={18} className="flex-none text-accent" strokeWidth={1.8} />
+              <div className="min-w-0 text-sm">
+                <div className="truncate font-medium">{pendingCall.entry.title}</div>
+                {/* The duration the recording ended with, not the last tick. */}
+                {pendingCall.entry.duration ? <div className="text-xs text-muted">{humanDuration(pendingCall.entry.duration)}</div> : null}
+              </div>
+            </>
+          ) : (
+            pendingFiles && (
+              <>
+                <FileAudio size={18} className="flex-none text-accent" strokeWidth={1.8} />
+                <div className="min-w-0 text-sm">
+                  <div className="truncate font-medium">{fileName(pendingFiles[0])}</div>
+                  {pendingFiles.length > 1 && (
+                    <div className="text-xs text-muted">+ {t("new.files", { n: pendingFiles.length - 1 })}</div>
+                  )}
+                </div>
+              </>
+            )
+          )}
         </div>
 
         <div className="mt-6 space-y-5">
@@ -127,7 +153,7 @@ export function NewTranscriptionDialog() {
 
         <div className="mt-7 flex justify-end gap-2">
           <Button variant="ghost" onClick={close} disabled={busy}>
-            {t("new.cancel")}
+            {t(pendingCall ? "new.later" : "new.cancel")}
           </Button>
           <Button variant="primary" onClick={start} disabled={busy}>
             {t("new.start")}

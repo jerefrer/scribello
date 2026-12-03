@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowUpCircle, BookOpen, Plus, Search, Settings as Gear, X } from "lucide-react";
+import { ArrowUpCircle, BookOpen, Phone, Plus, Search, Settings as Gear, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { Meta, SearchHit } from "../lib/api";
+import type { Meta, SearchHit, Support } from "../lib/api";
 import { api, AUDIO_EXTENSIONS } from "../lib/api";
 import { humanDuration, shortDate } from "../lib/format";
-import { useI18n } from "../lib/i18n";
+import { useI18n, type T } from "../lib/i18n";
 import { useUpdater } from "../lib/updater";
 import { useApp } from "../state";
+import { RecordingRow } from "./CallRecording";
 import { Ring } from "./ui";
 
 export async function pickAudioFiles(): Promise<string[]> {
@@ -46,7 +47,7 @@ function useLibrarySearch(transcripts: Meta[], query: string) {
 }
 
 export function Sidebar() {
-  const { transcripts, view, setView, info, setPendingFiles } = useApp();
+  const { transcripts, view, setView, info, setPendingFiles, recording } = useApp();
   const { t } = useI18n();
   const ready = !!info?.installed.accurate || !!info?.installed.fast;
   const [query, setQuery] = useState("");
@@ -60,19 +61,21 @@ export function Sidebar() {
   return (
     <aside className="flex w-[260px] flex-none flex-col border-r border-line bg-sidebar">
       <div className="drag h-[52px] flex-none" data-tauri-drag-region />
-      <div className="px-3">
+      <div className="flex gap-1.5 px-3">
         <button
           disabled={!ready}
           onClick={async () => {
             const files = await pickAudioFiles();
             if (files.length) setPendingFiles(files);
           }}
-          className="flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-accent text-sm font-medium text-white shadow-sm transition-colors hover:bg-accent-strong disabled:bg-line-strong"
+          className="flex h-9 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg bg-accent text-sm font-medium text-white shadow-sm transition-colors hover:bg-accent-strong disabled:bg-line-strong"
         >
           <Plus size={16} strokeWidth={2.2} />
           {t("app.newTranscription")}
         </button>
+        <RecordCallButton />
       </div>
+      {recording && <RecordingRow meta={recording} />}
 
       {transcripts.length > 0 && (
         <div className="relative mt-3 px-3">
@@ -130,6 +133,31 @@ export function Sidebar() {
   );
 }
 
+/** Opens the "record a call" sheet; disabled, with the reason, where calls cannot be recorded. */
+function RecordCallButton() {
+  const { t } = useI18n();
+  const { callSupport, recording, setRecordSheetOpen } = useApp();
+  const reason = callUnavailable(t, callSupport, !!recording);
+  return (
+    <button
+      disabled={!!reason}
+      onClick={() => setRecordSheetOpen(true)}
+      aria-label={t("app.recordCall")}
+      title={reason ?? t("app.recordCall")}
+      className="flex h-9 w-9 flex-none items-center justify-center rounded-lg border border-line bg-panel text-ink-soft transition-colors hover:border-line-strong hover:text-ink disabled:text-muted disabled:hover:border-line"
+    >
+      <Phone size={16} strokeWidth={1.9} />
+    </button>
+  );
+}
+
+/** Why "Record a call" is disabled, or null when it is not. */
+export function callUnavailable(t: T, support: Support | null, recording: boolean): string | null {
+  if (recording) return t("call.alreadyRecording");
+  if (support?.kind === "unsupported") return t("call.unsupported", { reason: support.reason });
+  return null;
+}
+
 /** Shown once an update has downloaded; restarting would cut a running transcription, so it waits. */
 function UpdateReady({ busy }: { busy: boolean }) {
   const { t } = useI18n();
@@ -163,6 +191,9 @@ function TranscriptItem({ meta, hit, active, onClick }: { meta: Meta; hit?: Sear
     const pct = job ? Math.round(job.fraction * 100) : 0;
     subtitle = <span className="text-accent">{t("status.running")} {pct > 0 ? `${pct} %` : ""}</span>;
     indicator = <Ring value={job && job.stage !== "loadingModel" && job.stage !== "findingSpeakers" && job.fraction > 0 ? job.fraction : null} size={15} />;
+  } else if (meta.status === "recording") {
+    subtitle = <span className="text-ink-soft">{t("status.recording")}</span>;
+    indicator = <span className="pulse-soft h-2 w-2 rounded-full bg-rec" />;
   } else if (meta.status === "queued") {
     subtitle = t("status.queued");
     indicator = <span className="pulse-soft h-2 w-2 rounded-full bg-muted" />;
