@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Check } from "lucide-react";
-import type { Quality, Settings } from "../lib/api";
+import { api, type CaptionShape, type MicInfo, type Quality, type Settings, type TranslationTarget } from "../lib/api";
 import { useI18n, type Key } from "../lib/i18n";
 import { useApp } from "../state";
 import { gb, MODEL_SIZE } from "./Home";
@@ -8,6 +8,8 @@ import { Button, Kbd, ProgressBar, Segmented, Select, Toggle } from "./ui";
 import { prettyAccelerator } from "../lib/shortcuts";
 import { LanguagePicker } from "./LanguagePicker";
 import { useUpdater } from "../lib/updater";
+import { uiLog } from "../lib/log";
+import { mb } from "./RecordCallDialog";
 
 /** Convert a keyboard event to a Tauri accelerator, or null if it is not a valid global shortcut. */
 function toAccelerator(e: KeyboardEvent): string | null {
@@ -216,6 +218,8 @@ export function SettingsPage() {
             )}
           </Section>
 
+          <CallsSection />
+
           <Section title={t("settings.interface")}>
             <Row label={t("settings.interface")}>
               <div className="w-56">
@@ -275,3 +279,83 @@ function AboutSection({ autoUpdate, onAutoUpdate }: { autoUpdate: boolean; onAut
   );
 }
 
+
+function CallsSection() {
+  const { t, lang } = useI18n();
+  const { info, saveCallSettings } = useApp();
+  const [microphones, setMicrophones] = useState<MicInfo[]>([]);
+  const [targets, setTargets] = useState<TranslationTarget[]>([]);
+  const reloadTargets = useCallback(() => {
+    api.translationTargets().then(setTargets, (e: unknown) => uiLog.error(`translation targets: ${String(e)}`));
+  }, []);
+  useEffect(() => {
+    api.callMicrophones().then(setMicrophones, (e: unknown) => uiLog.error(`microphones: ${String(e)}`));
+    reloadTargets();
+  }, [reloadTargets]);
+  if (!info) return null;
+  const calls = info.settings.calls;
+  const installed = targets.filter((x) => x.installed);
+  const micValue = microphones.some((m) => m.id === calls.micId) ? (calls.micId ?? "") : "";
+  const targetName = (code: string) => t(`lang.${code}` as Key); // every target code has a "lang.*" string (models.rs)
+
+  return (
+    <Section title={t("settings.calls")}>
+      <Row label={t("settings.callMic")}>
+        <div className="w-56">
+          <Select
+            value={micValue}
+            onChange={(v) => saveCallSettings({ micId: v || null })}
+            options={[{ value: "", label: t("call.micDefault") }, ...microphones.map((m) => ({ value: m.id, label: m.name }))]}
+          />
+        </div>
+      </Row>
+      <div className="border-b border-line px-5 py-4 last:border-b-0">
+        <Toggle label={t("settings.callCaptions")} checked={calls.captions} onChange={(v) => saveCallSettings({ captions: v })} />
+      </div>
+      <Row label={t("settings.callTranslate")}>
+        <div className="w-56">
+          <Select
+            value={calls.translateTo ?? ""}
+            onChange={(v) => saveCallSettings({ translateTo: v || null })}
+            options={[{ value: "", label: t("call.translateOff") }, ...targets.map((x) => ({ value: x.code, label: targetName(x.code) }))]}
+          />
+        </div>
+      </Row>
+      <Row label={t("settings.callShape")}>
+        <div className="w-56">
+          <Segmented<CaptionShape>
+            value={calls.shape}
+            onChange={(v) => saveCallSettings({ shape: v })}
+            options={[
+              { value: "bar", label: t("settings.shapeBar") },
+              { value: "panel", label: t("settings.shapePanel") },
+            ]}
+          />
+        </div>
+      </Row>
+      {installed.length === 0 ? (
+        <Row label={t("settings.translationModels")} hint={t("settings.noTranslationModels")} />
+      ) : (
+        installed.map((x) => (
+          <Row key={x.code} label={targetName(x.code)} hint={`${t("settings.translationModels")} · ${mb(x.size, lang, t("unit.mb"))}`}>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={`${t("settings.deleteModel")} ${targetName(x.code)}`}
+              onClick={async () => {
+                try {
+                  await api.deleteTranslation(x.code);
+                } catch (e) {
+                  uiLog.error(`could not delete the translation model ${x.code}: ${String(e)}`);
+                }
+                reloadTargets();
+              }}
+            >
+              {t("settings.deleteModel")}
+            </Button>
+          </Row>
+        ))
+      )}
+    </Section>
+  );
+}
