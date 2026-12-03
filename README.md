@@ -85,6 +85,30 @@ in the language it was spoken in. Tell it which languages to expect, or let it
 work them out. Music, jingles and chanting are marked instead of being filled
 with invented sentences, and a click still plays them.
 
+## Record a call
+
+Scribello can record a video call or any meeting playing on your computer: the
+sound of the other side, plus your own microphone if you want it. While the
+call runs, live captions float over your meeting, with an optional line
+translating what is said. When the call ends, the recording lands in your
+list, ready to be transcribed in full like any other file.
+
+- **Wear headphones.** With speakers, your microphone picks the call up a second
+  time and every sentence is recorded twice. You can also record without your
+  microphone.
+- **The captions hear the call only**, never your microphone. A live draft is
+  kept next to the recording, read-only, until you transcribe it in full.
+- **Live translation** goes from English into French, Spanish, German, Italian,
+  Portuguese, Dutch or Russian. English is the only source language.
+  Translation models are downloaded on demand, one language at a time, and
+  then work offline.
+- **macOS 14.6 or later** is needed to record a call (the rest of the app still
+  runs on macOS 12).
+- **Windows** is supported through the system's loopback capture. It has not
+  been tested on real hardware yet: it waits for a tester to follow
+  [`docs/windows-call-test.md`](docs/windows-call-test.md).
+- **Linux** does not support call recording.
+
 ## And everything around it
 
 - **Top-quality recognition.** Whisper large-v3 runs on your own computer, using its graphics processor when it has one. A faster model is one click away.

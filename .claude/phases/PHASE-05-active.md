@@ -10,7 +10,10 @@ Installable macOS app (.dmg), README for testers; CI skeleton for Windows and Li
 - [x] README (develop, build, licences)
 - [x] CI workflow skeleton for macOS / Windows / Linux (untested)
 - [ ] Jérémy tests the macOS build on real recordings and reports adjustments
-- [ ] Developer ID signing + notarization before giving the .dmg to friends
+- [x] Developer ID signing + notarization (releases v0.2.0 to v0.2.4 are notarized)
+- [ ] Call recording and live captions (branch feature/call-recording): code done; owner reviews it
+- [ ] Publish translation models (release tag models-translation-v1) — pending owner
+- [ ] A tester runs docs/windows-call-test.md on a real Windows PC
 - [ ] First Windows build (Vulkan) and SignPath application
 
 ## Acceptance Criteria
