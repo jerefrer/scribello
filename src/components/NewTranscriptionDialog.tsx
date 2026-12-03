@@ -11,9 +11,12 @@ import { Button, Field, Modal, ProgressBar, Segmented, Toggle } from "./ui";
 type SpeakerChoice = "auto" | "1" | "2" | "3" | "4" | "5";
 
 export function NewTranscriptionDialog() {
-  const { pendingFiles, setPendingFiles, pendingCall, setPendingCall, info, submit, transcribeEntry, startDownload, download, saveSettings } =
+  const { pendingFiles, setPendingFiles, pendingCall: endedCall, setPendingCall, info, submit, transcribeEntry, startDownload, download, saveSettings } =
     useApp();
   const { t, lang } = useI18n();
+  // Files already in the dialog go first: a call ending meanwhile waits its
+  // turn instead of replacing them.
+  const pendingCall = pendingFiles ? null : endedCall;
   const [languages, setLanguages] = useState<string[]>([]);
   const [speakers, setSpeakers] = useState<SpeakerChoice>("auto");
   const [quality, setQuality] = useState<Quality>("accurate");
@@ -53,8 +56,8 @@ export function NewTranscriptionDialog() {
     // The next recording is often of the same kind: offer the same count.
     if (speakerCount !== info.settings.speakers) await saveSettings({ ...info.settings, speakers: speakerCount });
     setBusy(false);
-    setPendingFiles(null);
-    setPendingCall(null);
+    if (pendingCall) setPendingCall(null);
+    else setPendingFiles(null);
   };
 
   return (
