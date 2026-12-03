@@ -219,6 +219,9 @@ Scribello stands on the shoulders of
 [pyannote](https://github.com/pyannote/pyannote-audio) segmentation and
 [3D-Speaker](https://github.com/modelscope/3D-Speaker) models and k2-fsa's
 [Zipformer audio tagging](https://huggingface.co/k2-fsa/sherpa-onnx-zipformer-small-audio-tagging-2024-04-15) model,
+[Helsinki-NLP's OPUS-MT](https://github.com/Helsinki-NLP/Opus-MT) translation models
+(CC BY 4.0, converted to safetensors for Scribello),
+[candle](https://github.com/huggingface/candle),
 [Tauri](https://tauri.app), [TipTap](https://tiptap.dev) and
 [FrequencyWords](https://github.com/hermitdave/FrequencyWords).
 
@@ -226,7 +229,11 @@ Code under the [MIT licence](LICENSE). The bundled word lists are CC BY-SA 4.0
 (see [`SOURCE.md`](src-tauri/resources/wordlists/SOURCE.md)); the bundled sound
 classifier is Apache 2.0 (see [`SOURCE.md`](src-tauri/resources/sound-tagging/SOURCE.md));
 the speech models are downloaded from their publishers under their own licences
-(MIT, Apache 2.0).
+(MIT, Apache 2.0). The optional translation models (French, Spanish, German,
+Italian, Portuguese, Dutch and Russian) are Helsinki-NLP's OPUS-MT models under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), converted to
+safetensors for Scribello (see
+[`scripts/convert-translation-model.py`](scripts/convert-translation-model.py)).
 
 ## Support
 

@@ -254,6 +254,34 @@ async fn download_models(app: AppHandle, state: State<'_, AppState>, quality: Qu
 }
 
 #[tauri::command]
+fn translation_targets(state: State<AppState>) -> Vec<models::TranslationTarget> {
+    models::translation_targets(&state.store.models_dir())
+}
+
+/// Download the English-to-`code` translation model, reporting progress like `download_models`.
+#[tauri::command]
+async fn download_translation(app: AppHandle, state: State<'_, AppState>, code: String) -> CmdResult<()> {
+    let dir = state.store.models_dir();
+    let cancel = Arc::new(AtomicBool::new(false));
+    *state.download_cancel.lock().unwrap() = Some(cancel.clone());
+    models::download_translation(
+        &dir,
+        &code,
+        move |received, total| {
+            app.emit("download", DownloadProgress { received, total }).ok();
+        },
+        cancel,
+    )
+    .await
+    .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+fn delete_translation(state: State<AppState>, code: String) -> CmdResult<()> {
+    models::delete_translation(&state.store.models_dir(), &code).map_err(err)
+}
+
+#[tauri::command]
 fn cancel_download(state: State<AppState>) {
     if let Some(c) = state.download_cancel.lock().unwrap().as_ref() {
         c.store(true, Ordering::Relaxed);
@@ -329,6 +357,9 @@ pub fn run() {
             set_settings,
             download_models,
             cancel_download,
+            translation_targets,
+            download_translation,
+            delete_translation,
             write_file,
             initial_files,
             call_support,
