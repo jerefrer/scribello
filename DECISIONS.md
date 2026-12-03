@@ -205,3 +205,30 @@
 **Revisit if:** Users find the indicator intrusive, or the OS shows its own constant recording sign.
 
 ---
+
+## 2026-12-03 — The call tap records Scribello's own sound too
+**Chosen:** The call stream is cpal's capture of the whole system output (a Core Audio process tap of all processes on macOS, WASAPI loopback on Windows). Scribello's own process is not excluded.
+**Alternatives:** Exclude Scribello's process from the macOS tap; mute Scribello's playback during a call.
+**Why:** cpal's loopback API records all processes and exposes no per-process exclusion; building our own tap would mean new unsafe Core Audio code for a case that hardly happens during a call.
+**Trade-offs:** Audio played inside Scribello during a call (the player of another entry) is recorded into the call and heard by the live captions.
+**Revisit if:** cpal offers process exclusion, or users play recordings during calls.
+
+---
+
+## 2026-12-03 — Captions panel keeps the last 200 lines
+**Chosen:** The live captions window keeps at most 200 lines; the panel shape scrolls through those.
+**Alternatives:** Keep the whole session, as the spec says.
+**Why:** A call of several hours would otherwise grow the window's DOM without bound, and the whole session is kept anyway in the draft saved next to the recording.
+**Trade-offs:** In a long call, scrolling the panel back stops at the 200th line before the current one; the earlier text is only in the entry's draft.
+**Revisit if:** Users want to scroll the whole call live.
+
+---
+
+## 2026-12-03 — Open risk: the recording can be shorter than the call
+**Chosen:** `call.wav` holds the samples the streams delivered; no silence is added to keep it in step with the wall clock.
+**Alternatives:** Pad each stream with silence up to the elapsed time (wall-clock padding).
+**Why:** Not implemented yet, pending evidence from real devices: with an output device change mid-call, or WASAPI delivering nothing while no sound plays, a stream may stop delivering samples, and the recording would then come out shorter than the call and drift from the timer. Padding blind could also put the two streams out of step.
+**Trade-offs:** Known open risk: `call.wav` may be shorter than the call in those cases. Step 11 of `docs/windows-call-test.md` and the device-unplug step check it.
+**Revisit if:** A tester reports a recording shorter than its timer.
+
+---

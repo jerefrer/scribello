@@ -109,6 +109,9 @@ YouTube video of a French talk in a browser, or the Zoom test speaker button.
    the speech, and pressing play plays the recording in sync with the text.
    Also compare: the entry's duration should be close to the real time the call
    lasted (within a few seconds). Tell us the real duration and the one shown.
+   This recording has the microphone on: when you play it, report any echo
+   (the other side heard twice) and whether your voice and the other side's
+   are out of step, and by roughly how much.
 
 8. **Kill the app mid-call.** Start another recording, speak or play sound for
    about 30 seconds, then open Task Manager (Ctrl+Shift+Esc), find Scribello,
@@ -129,6 +132,16 @@ YouTube video of a French talk in a browser, or the Zoom test speaker button.
     Expected: Scribello asks whether to stop the call before quitting; it does
     not close silently. Confirm: the call is stopped and the entry is a normal
     recorded call with the sound up to the quit.
+
+11. **Silence, microphone off.** Make sure nothing plays any sound (pause
+    videos, mute Zoom). Start a recording with the microphone off and live
+    captions off, wait 30 seconds with nothing playing, then press Stop.
+    Expected: while recording, a small floating window shows a red dot, the
+    timer and Stop. After the stop, the entry's duration should be about the
+    timer's duration (about 30 seconds). Report what you see: the duration
+    shown, and whether `call.wav` plays for that long. Windows may deliver no
+    sound at all when nothing plays, and the recording could then come out
+    shorter: that is exactly what this step checks.
 
 ## After the list
 
