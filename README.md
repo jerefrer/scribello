@@ -177,8 +177,9 @@ Your recordings and transcripts never leave your computer: recognition,
 speaker separation and editing all run locally. Scribello has no account, no
 analytics and no telemetry. It goes online for two things only:
 
-- **Downloading its speech models**, from [Hugging Face](https://huggingface.co),
-  when you click *Download* on first launch or in Settings.
+- **Downloading its speech models**, from [Hugging Face](https://huggingface.co)
+  (Whisper) and this project's GitHub releases (the speaker models), when you
+  click *Download* on first launch or in Settings.
 - **Checking for a new version**, on GitHub, shortly after launch and every
   few hours. You can turn this off in *Settings → About*.
 
@@ -256,8 +257,10 @@ Code under the [MIT licence](LICENSE). The bundled word lists are CC BY-SA 4.0
 classifier is Apache 2.0 (see [`SOURCE.md`](src-tauri/resources/sound-tagging/SOURCE.md));
 the bundled Silero VAD voice activity model is MIT (see
 [`SOURCE.md`](src-tauri/resources/vad/SOURCE.md));
-the speech models are downloaded from their publishers under their own licences
-(MIT, Apache 2.0). The optional translation models (French, Spanish, German,
+the speech models are downloaded under their own licences (MIT, Apache 2.0):
+Whisper from its publisher, the speaker models from an unmodified mirror in the
+[`models-speaker-v1`](https://github.com/jerefrer/scribello/releases/tag/models-speaker-v1)
+release, with their licences and origin. The optional translation models (French, Spanish, German,
 Italian, Portuguese, Dutch and Russian) are Helsinki-NLP's OPUS-MT models under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), converted to
 safetensors for Scribello (see

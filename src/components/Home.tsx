@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, CheckCircle2, Download as DownloadIcon, FileAudio, Lock, Phone } from "lucide-react";
 import type { Quality } from "../lib/api";
-import { humanDuration } from "../lib/format";
+import { downloadAmounts, humanDuration } from "../lib/format";
 import { useI18n, type Key } from "../lib/i18n";
 import { acceleratorLabel } from "../lib/shortcuts";
 import icon from "../assets/icon.png";
@@ -175,7 +175,7 @@ function Downloading() {
       <ProgressBar value={download.received / total} className="mt-6 h-2" />
       <div className="mt-3 flex items-center justify-between text-[13px] text-ink-soft">
         <span className="tabular-nums">
-          {t("setup.progress", { done: gb(download.received, lang, t("unit.gb")), total: gb(total, lang, t("unit.gb")) })}
+          {t("setup.progress", downloadAmounts(download.received, total, lang, { gb: t("unit.gb"), mb: t("unit.mb") }))}
           {left && <span className="text-muted"> · {left}</span>}
         </span>
         <Button size="sm" variant="ghost" onClick={() => api.cancelDownload()}>

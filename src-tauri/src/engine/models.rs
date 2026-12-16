@@ -39,6 +39,9 @@ pub struct ModelSpec {
     pub archive_member: Option<&'static str>,
 }
 
+/// The speaker models come from our own `models-speaker-v1` release, an
+/// unmodified mirror of sherpa-onnx's: upstream replaced one by a re-export a
+/// byte longer, which failed every new install against the pinned size.
 pub const MODELS: &[ModelSpec] = &[
     ModelSpec {
         id: ModelId::WhisperLargeV3,
@@ -57,14 +60,14 @@ pub const MODELS: &[ModelSpec] = &[
     ModelSpec {
         id: ModelId::Segmentation,
         file: "pyannote-segmentation-3-0.onnx",
-        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+        url: "https://github.com/jerefrer/scribello/releases/download/models-speaker-v1/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
         size: 6_958_444,
         archive_member: Some("model.onnx"),
     },
     ModelSpec {
         id: ModelId::SpeakerEmbedding,
         file: "3dspeaker-eres2net-base-16k.onnx",
-        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx",
+        url: "https://github.com/jerefrer/scribello/releases/download/models-speaker-v1/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx",
         size: 39_593_761,
         archive_member: None,
     },
@@ -489,5 +492,48 @@ mod tests {
 
         // Assert
         assert!(!part.exists());
+    }
+
+    /// Network check, run before each release with `cargo test -- --ignored`:
+    /// a file replaced at its URL (even by one byte) makes every new install
+    /// fail with "the download is incomplete", as from 2026-11-19 to v0.2.5.
+    #[tokio::test]
+    #[ignore = "needs the network"]
+    async fn should_serve_every_model_at_the_size_the_app_expects() {
+        // Arrange
+        let client = reqwest::Client::builder().user_agent("Scribello").build().unwrap();
+
+        // Act
+        let mut served = Vec::new();
+        for m in MODELS {
+            let resp = client.head(m.url).send().await.unwrap();
+            let length = resp
+                .headers()
+                .get(reqwest::header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+            served.push((m.file, resp.status().as_u16(), length));
+        }
+
+        // Assert
+        let expected: Vec<_> = MODELS.iter().map(|m| (m.file, 200, Some(m.size))).collect();
+        assert_eq!(served, expected);
+    }
+
+    /// A first launch, minus Whisper: what failed for every new user of v0.2.4.
+    #[tokio::test]
+    #[ignore = "needs the network"]
+    async fn should_install_the_speaker_models_into_an_empty_folder() {
+        // Arrange
+        let dir = std::env::temp_dir().join(format!("scribello-fresh-install-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Act
+        for id in SPEAKER_MODELS {
+            download(&dir, id, |_, _| {}, Arc::new(AtomicBool::new(false))).await.unwrap();
+        }
+
+        // Assert
+        assert!(SPEAKER_MODELS.iter().all(|id| is_installed(&dir, *id)));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
