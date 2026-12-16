@@ -56,10 +56,13 @@ jobs:
             libvulkan-dev cmake
 
       # glslc (the shader compiler) is not packaged on Ubuntu 22.04.
+      # Pinned: with 1.4.370.0 ("latest" on 2026-12-16) whisper.cpp's Vulkan
+      # shaders no longer built on Windows nor linked on Linux.
       - name: Vulkan SDK (whisper.cpp GPU backend)
         if: runner.os != 'macOS'
         uses: jakoch/install-vulkan-sdk-action@v1
         with:
+          vulkan_version: 1.4.363.1
           install_runtime: true
           cache: true
 
