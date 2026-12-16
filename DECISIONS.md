@@ -232,3 +232,12 @@
 **Revisit if:** A tester reports a recording shorter than its timer.
 
 ---
+
+## 2026-12-16 — Model releases are pre-releases, never "Latest"
+**Chosen:** `models-translation-v1` is marked as a pre-release, and v0.2.4 is Latest again. Every future model release (`models-*`) is created with `--prerelease --latest=false`.
+**Alternatives:** Only resetting Latest by hand after each model release; hosting the models in a separate repository.
+**Why:** Publishing `models-translation-v1` as an ordinary release made it the repository's Latest, so every `releases/latest/download/…` URL resolved to it: the site's and README's download buttons (`Scribello-macOS.dmg` and the rest) returned 404, and the in-app updater's `latest.json` did too, from 2026-12-03 until a user reported the 404 on 2026-12-16. GitHub never picks a pre-release as Latest, and pre-release asset URLs under `releases/download/<tag>/` still work for the app's model downloader.
+**Trade-offs:** The models release shows a "Pre-release" badge on GitHub, which is cosmetic.
+**Revisit if:** Models move off this repository's releases.
+
+---

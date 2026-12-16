@@ -12,7 +12,7 @@ Installable macOS app (.dmg), README for testers; CI skeleton for Windows and Li
 - [ ] Jérémy tests the macOS build on real recordings and reports adjustments
 - [x] Developer ID signing + notarization (releases v0.2.0 to v0.2.4 are notarized)
 - [ ] Call recording and live captions (branch feature/call-recording): code done; owner reviews it
-- [ ] Publish translation models (release tag models-translation-v1) — pending owner
+- [x] Publish translation models (release tag models-translation-v1) — published as a pre-release so it never becomes Latest
 - [ ] A tester runs docs/windows-call-test.md on a real Windows PC
 - [ ] First Windows build (Vulkan) and SignPath application
 
