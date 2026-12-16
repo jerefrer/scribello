@@ -152,8 +152,9 @@ Your recordings and transcripts never leave your computer: recognition,
 speaker separation and editing all run locally. Scribello has no account, no
 analytics and no telemetry. It goes online for two things only:
 
-- **Downloading its speech models**, from [Hugging Face](https://huggingface.co),
-  when you click *Download* on first launch or in Settings.
+- **Downloading its speech models**, from [Hugging Face](https://huggingface.co)
+  (Whisper) and this project's GitHub releases (the speaker models), when you
+  click *Download* on first launch or in Settings.
 - **Checking for a new version**, on GitHub, shortly after launch and every
   few hours. You can turn this off in *Settings → About*.
 
@@ -225,8 +226,10 @@ Scribello stands on the shoulders of
 Code under the [MIT licence](LICENSE). The bundled word lists are CC BY-SA 4.0
 (see [`SOURCE.md`](src-tauri/resources/wordlists/SOURCE.md)); the bundled sound
 classifier is Apache 2.0 (see [`SOURCE.md`](src-tauri/resources/sound-tagging/SOURCE.md));
-the speech models are downloaded from their publishers under their own licences
-(MIT, Apache 2.0).
+the speech models are downloaded under their own licences (MIT, Apache 2.0):
+Whisper from its publisher, the speaker models from an unmodified mirror in the
+[`models-speaker-v1`](https://github.com/jerefrer/scribello/releases/tag/models-speaker-v1)
+release, with their licences and origin.
 
 ## Support
 

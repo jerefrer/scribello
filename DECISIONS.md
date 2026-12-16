@@ -115,3 +115,12 @@
 **Revisit if:** Real recordings show speech marked as untranscribed, or short stingers produce text often enough to matter.
 
 ---
+
+## 2026-12-16 — Mirror the speaker models in our own release
+**Chosen:** The two speaker models (pyannote segmentation-3.0, MIT; 3D-Speaker ERes2Net base, Apache 2.0, both as exported by sherpa-onnx) are served from a `models-speaker-v1` pre-release in this repository, byte-for-byte the files installs already had, with both licences and a `SOURCE.md`. Their pinned sizes stay. A network test (`cargo test -- --ignored`) checks before each release that every model URL serves its pinned size.
+**Alternatives:** Pinning the new upstream size (breaks again at the next re-upload, and every existing install would download 40 MB again). Trusting the length the server announces (survives re-uploads, but an incompatible model swapped in upstream would install silently).
+**Why:** On 2026-11-19 sherpa-onnx replaced `3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx` with a re-export: same weights, only the producer string changed ("pytorch 2.4.1" to "2.14.1"), one byte longer. Every new install of v0.2.4 then failed with "the download is incomplete (39593762 of 39593761 bytes)", and retrying could not help, until a tester reported it on 2026-12-16. A release we own never changes under the app. The Whisper models stay on Hugging Face: ggerganov's repository has kept them stable, and large-v3 (3.1 GB) exceeds GitHub's 2 GB asset limit.
+**Trade-offs:** Updating either speaker model now means publishing a new `models-speaker-v*` release. pyannote's Hugging Face page asks users to share contact details; the mirror, like sherpa-onnx's, does not, and `SOURCE.md` points there.
+**Revisit if:** A newer speaker model is worth adopting, or the Whisper files on Hugging Face change.
+
+---
