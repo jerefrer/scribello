@@ -205,6 +205,7 @@ const fr = {
   "lang.bo": "Tibétain",
 
   "unit.gb": "Go",
+  "unit.mb": "Mo",
   "unit.min": "min",
 } as const;
 
@@ -413,6 +414,7 @@ const en: Record<Key, string> = {
   "lang.bo": "Tibetan",
 
   "unit.gb": "GB",
+  "unit.mb": "MB",
   "unit.min": "min",
 };
 

@@ -38,3 +38,21 @@ export function stripExtension(name: string): string {
 export function gigabytes(bytes: number, locale: string): string {
   return (bytes / 1e9).toLocaleString(locale, { maximumFractionDigits: 1 }) + " Go";
 }
+
+/**
+ * Both amounts of a download, in the unit that suits `total`: MB under 1 GB,
+ * so the speaker models alone (47 MB) never read "0.0 GB of 0.0 GB".
+ */
+export function downloadAmounts(
+  done: number,
+  total: number,
+  locale: string,
+  units: { gb: string; mb: string },
+): { done: string; total: string } {
+  const format =
+    total < 1e9
+      ? (bytes: number) => `${Math.round(bytes / 1e6).toLocaleString(locale)} ${units.mb}`
+      : (bytes: number) =>
+          `${(bytes / 1e9).toLocaleString(locale, { maximumFractionDigits: 1, minimumFractionDigits: bytes < 1e10 ? 1 : 0 })} ${units.gb}`;
+  return { done: format(done), total: format(total) };
+}
