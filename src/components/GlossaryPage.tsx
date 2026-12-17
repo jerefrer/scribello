@@ -9,6 +9,19 @@ function fold(s: string) {
   return s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
+/** A glossary line: the term, then optionally "= variant, variant", the forms
+ * Scribello mishears it as (same rule as `parse_entry` in the engine). */
+function parseEntry(line: string) {
+  const i = line.indexOf("=");
+  if (i < 0) return { term: line.trim(), variants: [] as string[] };
+  const variants = line
+    .slice(i + 1)
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean);
+  return { term: line.slice(0, i).trim(), variants };
+}
+
 export function GlossaryPage() {
   const { t } = useI18n();
   const [glossary, setGlossary] = useState<Glossary | null>(null);
@@ -44,12 +57,16 @@ export function GlossaryPage() {
     }
   }
 
+  /** A new line naming a term already listed replaces it when it brings variants. */
   function add() {
-    const term = draft.trim();
-    if (!term) return;
+    const entry = draft.trim();
+    if (!entry) return;
     setDraft("");
-    if (terms.includes(term)) return;
-    persist([term, ...terms]);
+    if (terms.includes(entry)) return;
+    const { term, variants } = parseEntry(entry);
+    const at = terms.findIndex((x) => parseEntry(x).term === term);
+    if (at < 0) return persist([entry, ...terms]);
+    if (variants.length) persist(terms.map((x, i) => (i === at ? entry : x)));
   }
 
   function remove(term: string) {
@@ -94,7 +111,9 @@ export function GlossaryPage() {
   }
 
   async function importFile(file: File) {
-    merge((await file.text()).split(/[\r\n,;\t]+/));
+    // A line with variants keeps its commas; other lines may list several terms.
+    const lines = (await file.text()).split(/\r?\n/);
+    merge(lines.flatMap((l) => (l.includes("=") ? [l] : l.split(/[,;\t]+/))));
   }
 
   const importButton = (
@@ -118,6 +137,7 @@ export function GlossaryPage() {
           </div>
           <p className="mt-2 text-[14.5px] leading-relaxed text-ink-soft">{t("glossary.intro")}</p>
           <p className="mt-1.5 text-xs leading-relaxed text-muted">{t("glossary.priority")}</p>
+          <p className="mt-1 text-xs leading-relaxed text-muted">{t("glossary.variantsHint")}</p>
 
           <div className="mt-6 flex gap-2">
             <input
@@ -195,11 +215,18 @@ export function GlossaryPage() {
                           title={t("glossary.editHint")}
                           className="min-w-0 flex-1 truncate font-serif text-[15.5px] text-ink"
                         >
-                          {term}
+                          {parseEntry(term).term}
+                          {parseEntry(term).variants.length > 0 && (
+                            <span className="ml-2 font-sans text-[12.5px] text-muted">
+                              {t("glossary.heardAs", { v: parseEntry(term).variants.join(", ") })}
+                            </span>
+                          )}
                         </span>
                       )}
-                      {(usage[term] ?? 0) > 0 && editing !== term && (
-                        <span className="flex-none text-xs tabular-nums text-muted">{t("glossary.used", { n: usage[term] })}</span>
+                      {(usage[parseEntry(term).term] ?? 0) > 0 && editing !== term && (
+                        <span className="flex-none text-xs tabular-nums text-muted">
+                          {t("glossary.used", { n: usage[parseEntry(term).term] })}
+                        </span>
                       )}
                       <IconButton
                         label={t("glossary.remove")}
