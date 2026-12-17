@@ -38,6 +38,7 @@ material, a new engine, a regression check), not as application code.
 | `bench2.py` | Benchmark 2: per-chunk prompts against `whisper-server` (arms A–D) |
 | `normalize.py` | Rewrite near-miss terms into the glossary's exact spelling |
 | `evaluate.py` | WER, term recognition, exact spelling, false insertions. Configured by env vars `OUT`, `GLOSSARY`, `TERMS=full`, `TAIL`, `REGION_FROM`, `MODELS`, `ARMS` |
+| `corpus_eval.py` | Benchmark 3: the same metrics for the app's own transcripts against any set of reference PDFs (see its docstring) |
 
 `glossaries/` holds the lists used in the runs, for reference. The scripts read
 their inputs from the working directory, so regenerate them with
@@ -70,6 +71,27 @@ figures below come from a line-level recount.
 | B: fixed, 40 "hard" (not in the English dictionary) | 62.2% | 62.1% | 2 |
 | C: two-pass, terms chosen per passage | 63.4% | 67.2% | 2 |
 | D: rolling, terms from the previous passage | 63.1% | 62.1% | 2 |
+
+### Benchmark 3: 3 h 15 of Padmakara teachings, whole app pipeline (2026-12-17)
+
+Twelve tracks of Jigmé Khyentsé Rinpoché from four retreats (2023–2026, about
+12 min each) and 51 min of Pema Wangyal Rinpoché, each with Padmakara's edited
+transcript as reference (`corpus_eval.py`). Transcribed with
+`examples/transcribe.rs` (one speaker, any language, the Buddhist example
+glossary). A 30 min talk by Wulstan Fletcher was dropped: its PDF is the book
+edition, not a transcript, and no passage could be matched.
+
+| Model | Arm | WER | Terms recognised | False insertions |
+|---|---|---|---|---|
+| large-v3 | 0.2.5 | 22.9% | 61.7% | 7 |
+| large-v3 | prompt carried into every window (0.2.6) | 22.6% | **67.0%** | 6 |
+| turbo | 0.2.5 | 23.6% | 60.0% | 5 |
+| turbo | prompt carried (0.2.6) | 23.6% | 58.3% | 3 |
+
+115 term occurrences in the references: differences of two or three terms are
+noise. Normalisation changes can be measured without decoding again:
+`examples/renormalize.rs` restores Whisper's words from the bracketed heard
+forms and normalises them anew.
 
 ## Conclusions
 
