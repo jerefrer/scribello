@@ -101,12 +101,19 @@ fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// Split a token into (prefix, core, suffix) around its non-word edges.
+/// Split a token into (prefix, core, suffix) around its non-word edges. A possessive
+/// "'s" goes to the suffix, so "Mahayana's" has the core "Mahayana".
 fn split_affix(t: &str) -> (&str, &str, &str) {
     let core_start = t.find(is_word_char).unwrap_or(t.len());
-    let core_end = t.rfind(is_word_char).map_or(core_start, |p| {
+    let mut core_end = t.rfind(is_word_char).map_or(core_start, |p| {
         p + t[p..].chars().next().map_or(0, char::len_utf8)
     });
+    for possessive in ["'s", "’s", "'S", "’S"] {
+        if t[core_start..core_end].ends_with(possessive) && core_end - possessive.len() > core_start {
+            core_end -= possessive.len();
+            break;
+        }
+    }
     (&t[..core_start], &t[core_start..core_end], &t[core_end..])
 }
 
@@ -194,12 +201,47 @@ impl Normalizer {
                     i += n;
                 }
                 None => {
-                    out.push(words[i].clone());
+                    out.push(self.try_compound(&words[i]).unwrap_or_else(|| words[i].clone()));
                     i += 1;
                 }
             }
         }
         out
+    }
+
+    /// A hyphenated compound ("Mahayana-based", "non-Hinayana") has each piece
+    /// checked as a word of its own.
+    fn try_compound(&self, word: &Word) -> Option<Word> {
+        let (prefix, core, suffix) = split_affix(&word.text);
+        if !core.contains('-') {
+            return None;
+        }
+        let mut changed = false;
+        let pieces: Vec<String> = core
+            .split('-')
+            .map(|piece| match self.single(piece) {
+                Some(new) => {
+                    changed = true;
+                    new
+                }
+                None => piece.to_string(),
+            })
+            .collect();
+        changed.then(|| Word {
+            text: format!("{prefix}{}{suffix}", pieces.join("-")),
+            heard: word.heard.clone().or_else(|| Some(core.to_string())),
+            ..word.clone()
+        })
+    }
+
+    /// Canonical spelling of one word, or `None` when it is not a glossary term or
+    /// is already spelled canonically. Same rules as a one-word run in `try_run`.
+    fn single(&self, core: &str) -> Option<String> {
+        if !is_alpha(core) || (self.dictionary.contains(core) && !self.terms.contains_key(&key(core))) {
+            return None;
+        }
+        let new = inflect(self.best_term(&key(core))?, core);
+        (new != core).then_some(new)
     }
 
     /// Try runs of 3, 2, then 1 words at the head of `rest`.
@@ -424,6 +466,30 @@ mod tests {
         let n = norm(&["saṃsāra"], &[]);
         let out = n.normalize_words(vec![w("saṃsāra,", 0.0, 1.0)]);
         assert_eq!(out[0].text, "saṃsāra,");
+        assert!(out[0].heard.is_none());
+    }
+
+    #[test]
+    fn should_rewrite_term_when_followed_by_possessive() {
+        let n = norm(&["Mahāyāna"], &["mahayana"]);
+        let out = n.normalize_words(vec![w("Mahayana's", 0.0, 1.0), w("Mahayana’s,", 1.0, 2.0)]);
+        assert_eq!(texts(&out), vec!["Mahāyāna's", "Mahāyāna’s,"]);
+        assert_eq!(out[0].heard.as_deref(), Some("Mahayana"));
+    }
+
+    #[test]
+    fn should_rewrite_term_when_part_of_hyphenated_compound() {
+        let n = norm(&["Mahāyāna", "Hīnayāna"], &["mahayana", "based", "non"]);
+        let out = n.normalize_words(vec![w("Mahayana-based", 0.0, 1.0), w("non-Hinayana.", 1.0, 2.0)]);
+        assert_eq!(texts(&out), vec!["Mahāyāna-based", "non-Hīnayāna."]);
+        assert_eq!(out[0].heard.as_deref(), Some("Mahayana-based"));
+    }
+
+    #[test]
+    fn should_leave_hyphenated_word_alone_when_no_piece_is_a_term() {
+        let n = norm(&["Mahāyāna"], &["well", "known"]);
+        let out = n.normalize_words(vec![w("well-known", 0.0, 1.0)]);
+        assert_eq!(out[0].text, "well-known");
         assert!(out[0].heard.is_none());
     }
 

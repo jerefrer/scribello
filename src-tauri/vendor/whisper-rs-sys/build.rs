@@ -101,20 +101,25 @@ fn main() {
     }
 
     println!("cargo:rerun-if-changed=wrapper.h");
+    // Scribello: rebuild when the vendored whisper.cpp sources change (see VERBA_PATCH.md).
+    for path in ["whisper.cpp/src", "whisper.cpp/include", "whisper.cpp/ggml", "whisper.cpp/CMakeLists.txt"] {
+        println!("cargo:rerun-if-changed={path}");
+    }
 
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let whisper_root = out.join("whisper.cpp");
 
-    if !whisper_root.exists() {
-        std::fs::create_dir_all(&whisper_root).unwrap();
-        fs_extra::dir::copy("./whisper.cpp", &out, &Default::default()).unwrap_or_else(|e| {
-            panic!(
-                "Failed to copy whisper sources into {}: {}",
-                whisper_root.display(),
-                e
-            )
-        });
-    }
+    // Scribello: refresh the copy on every run, so an edited source reaches the build.
+    std::fs::create_dir_all(&whisper_root).unwrap();
+    let mut copy_options = fs_extra::dir::CopyOptions::new();
+    copy_options.overwrite = true;
+    fs_extra::dir::copy("./whisper.cpp", &out, &copy_options).unwrap_or_else(|e| {
+        panic!(
+            "Failed to copy whisper sources into {}: {}",
+            whisper_root.display(),
+            e
+        )
+    });
 
     if env::var("WHISPER_DONT_GENERATE_BINDINGS").is_ok() {
         let _: u64 = std::fs::copy("src/bindings.rs", out.join("bindings.rs"))

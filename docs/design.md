@@ -83,9 +83,10 @@ React UI (Vite, TypeScript)          Rust core (Tauri 2)
    audio when clicked. It needs about 10 s to tell languages apart, since a
    longer window hides an interpreter taking over: a tile it is sure of
    overrules the language of its window.
-6. Transcribe each chunk in its language with the glossary prompt (the
-   benchmark's "carried" arm, done by chunking rather than whisper.cpp's carry
-   flag). Word times come from DTW token timestamps, merged into words.
+6. Transcribe each chunk in its language with the glossary prompt, carried
+   into each of the chunk's 30 s windows by whisper.cpp's carry flag (the
+   benchmark's "carried" arm). Word times come from DTW token timestamps,
+   merged into words.
 7. Repetition guard: if a chunk's text repeats the same phrase three or more
    times in a row, or a word repeats a run of letters inside itself, transcribe
    it again without prompt and with temperature; keep the less repetitive result.
