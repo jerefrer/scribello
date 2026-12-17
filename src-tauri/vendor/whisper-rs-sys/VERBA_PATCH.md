@@ -1,7 +1,15 @@
 # Local patches to whisper-rs-sys 0.15.0
 
 Copied unchanged from crates.io except for two changes in
-`whisper.cpp/src/whisper.cpp`.
+`whisper.cpp/src/whisper.cpp` and one in `build.rs`.
+
+## `build.rs` rebuilds when the vendored sources change
+
+Upstream watches only `wrapper.h` and copies `whisper.cpp` into `OUT_DIR` once,
+so an edit to the vendored C++ never reached the build without
+`cargo clean -p whisper-rs-sys`. The build script now also watches
+`whisper.cpp/{src,include,ggml,CMakeLists.txt}` and refreshes the copy on every
+run.
 
 ## `median_filter`
 
