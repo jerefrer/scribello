@@ -133,3 +133,12 @@
 **Revisit if:** whisper-rs exposes the flag (then set it in `asr.rs` and drop the patch), or more recordings show glossary words leaking into hallucinated passages.
 
 ---
+
+## 2026-12-18 — Looser matching for non-dictionary words, and declared variants
+**Chosen:** Three changes to glossary normalisation. (1) A non-dictionary word whose key equals a term's key once every h is removed is replaced ("Mayana" → Mahāyāna), from 6 letters on. (2) The fuzzy floor for keys under 9 letters drops from 0.88 to 0.85, so one edit passes from 7 letters on ("Mahayan" → Mahāyāna); 6-letter keys still need an exact match. (3) A glossary line may declare variants after an equals sign ("Mahāyāna path = Mayan part, Mayani part"); they replace the heard words as written, dictionary words included, never across punctuation, and only the term goes into the prompt. Usage counts are now keyed by the term alone, so adding variants keeps an entry's priority.
+**Alternatives:** Letting fuzzy matching reach dictionary words ("Mayan" → Mahāyāna would also rewrite the civilisation); an LLM correction pass (a 3 GB download and minutes per hour of audio); asking the transcribers to fix such words by hand.
+**Why:** A tester's recording of Jigmé Khyentsé Rinpoché showed "Mayana", "Mahayan" and "Mayan part" for Mahāyāna (path). Measured by re-normalising the evaluation transcripts without decoding again (`examples/renormalize.rs`): on 3 h of Padmakara recordings with reference transcripts, the new rules change nothing (67.0 % of terms recognised with the accurate model, 6 false insertions, as before); over all transcripts made that day (about 5 h with the tester's file), they made 4 new replacements, all right ("Yogacharo" → Yogācāra twice, "Mahayan" and "Mayana" → Mahāyāna), and no wrong one. Dropping the h would collide with only five dictionary words (keen/ken → Khen, indu → Hindus, kam → Kham), which the dictionary rule already protects. "Mayan part" is two dictionary words that no automatic rule can safely rewrite; the person who hears the speaker can.
+**Trade-offs:** The 0.85 floor rests on a few hours of English; a non-dictionary name one letter away from a 7- or 8-letter term would now be rewritten (shown in the editor as a replacement, so it can be undone). Declared variants are exact: a mishearing spelled differently needs its own variant.
+**Revisit if:** Users report wrong replacements on short names, or French and Portuguese recordings show a different picture.
+
+---

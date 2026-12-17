@@ -103,7 +103,12 @@ One user glossary, unlimited, stored in the house spelling. A default list (the
 is the ASCII form of as many terms as fit in 180 tokens, in priority order:
 terms the user's past transcripts actually contained first, then list order.
 Normalisation uses every term. Dictionary words are protected using
-frequency word lists for each supported language.
+frequency word lists for each supported language. A non-dictionary word also
+matches a term when they differ by one edit (keys of 7 letters or more) or only
+by an h ("Mayana" for Mahāyāna). An entry may declare, after an equals sign, the
+forms a speaker is misheard as ("Mahāyāna path = Mayan part"): those replace the
+heard words even when they are dictionary words, and are never prompted. Usage
+counts are kept per term, so adding variants keeps an entry's priority.
 
 ### Editor
 

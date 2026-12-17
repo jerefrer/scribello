@@ -4,7 +4,12 @@
 //! A word (or a run of up to three words, for terms Whisper split) is replaced when its
 //! transliteration-tolerant key is close enough to a glossary term's key. Dictionary words
 //! are never rewritten on a fuzzy match, and a multi-word run must contain a non-dictionary
-//! word, so ordinary text is left alone. The thresholds were validated by the benchmark.
+//! word, so ordinary text is left alone. The thresholds were validated by the benchmark,
+//! then by the corpus evaluation of 2026-12-18 (DECISIONS.md).
+//!
+//! A glossary line may also declare forms the speech model mishears the term as, after an
+//! equals sign ("Mahāyāna path = Mayan part"). These replace the heard words as they are,
+//! dictionary words included, because the user chose them.
 
 use std::collections::{HashMap, HashSet};
 
@@ -22,7 +27,15 @@ fn strip(t: &str) -> String {
 /// Transliteration-tolerant identity: Śāntideva == Shantideva, Cittamātra == Chittamatra.
 pub fn key(t: &str) -> String {
     let k = strip(t).to_lowercase().replace("sh", "s").replace("ch", "c");
-    // Equivalent of re.sub(r"(.)\1", r"\1", k): non-overlapping pairs, left to right.
+    let mut out = collapse_pairs(&k);
+    if out.ends_with('s') {
+        out.pop();
+    }
+    out
+}
+
+/// Equivalent of re.sub(r"(.)\1", r"\1", k): non-overlapping pairs, left to right.
+fn collapse_pairs(k: &str) -> String {
     let chars: Vec<char> = k.chars().collect();
     let mut out = String::with_capacity(k.len());
     let mut i = 0;
@@ -34,10 +47,35 @@ pub fn key(t: &str) -> String {
             i += 1;
         }
     }
-    if out.ends_with('s') {
-        out.pop();
-    }
     out
+}
+
+/// A key without its h: speakers often drop it (Mahāyāna heard as "Mayana").
+fn loose(k: &str) -> String {
+    collapse_pairs(&k.replace('h', ""))
+}
+
+/// Case- and diacritic-free form of a word, for matching declared variants.
+fn fold(t: &str) -> String {
+    strip(t).to_lowercase()
+}
+
+/// One line of the glossary: the term, then optionally, after an equals sign,
+/// the forms the speech model mishears it as ("Mahāyāna path = Mayan part, Mayani part").
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub term: String,
+    pub variants: Vec<String>,
+}
+
+pub fn parse_entry(line: &str) -> Entry {
+    match line.split_once('=') {
+        Some((term, variants)) => Entry {
+            term: term.trim().to_string(),
+            variants: variants.split(',').map(str::trim).filter(|v| !v.is_empty()).map(String::from).collect(),
+        },
+        None => Entry { term: line.trim().to_string(), variants: Vec::new() },
+    }
 }
 
 /// Plain-ASCII spelling of a diacritic term (what Whisper is prompted with).
@@ -132,34 +170,73 @@ pub fn inflect(term: &str, heard: &str) -> String {
     if !plural_heard && term.ends_with('s') && !key(heard).ends_with('s') {
         term.pop();
     }
+    capitalised_like(term, heard)
+}
+
+/// `term` with a capital first letter when `heard` starts with one.
+fn capitalised_like(term: String, heard: &str) -> String {
     let heard_cap = heard.chars().next().is_some_and(char::is_uppercase);
-    if heard_cap {
-        if let Some(first) = term.chars().next() {
-            if first.is_lowercase() {
-                let upper: String = first.to_uppercase().collect();
-                term = format!("{upper}{}", &term[first.len_utf8()..]);
-            }
+    match term.chars().next() {
+        Some(first) if heard_cap && first.is_lowercase() => {
+            let upper: String = first.to_uppercase().collect();
+            format!("{upper}{}", &term[first.len_utf8()..])
         }
+        _ => term,
     }
-    term
+}
+
+/// Punctuation inside a run (after a non-last word, before a non-first one).
+fn punctuated_inside(parts: &[(&str, &str, &str)]) -> bool {
+    let n = parts.len();
+    parts.iter().enumerate().any(|(j, p)| (j > 0 && !p.0.is_empty()) || (j < n - 1 && !p.2.is_empty()))
+}
+
+/// One word standing for the whole `run`, spelled `new`, keeping the run's outer punctuation.
+fn merged(run: &[Word], parts: &[(&str, &str, &str)], new: &str, original: String) -> Word {
+    let first = &run[0];
+    let last = &run[run.len() - 1];
+    Word {
+        text: format!("{}{}{}", parts[0].0, new, parts[parts.len() - 1].2),
+        start: first.start,
+        end: last.end,
+        prob: run.iter().map(|w| w.prob).fold(f32::INFINITY, f32::min),
+        heard: first.heard.clone().or(Some(original)),
+    }
 }
 
 pub struct Normalizer {
     terms: HashMap<String, String>,
+    /// The same terms by their h-less key; see `loose`.
+    loose_terms: HashMap<String, String>,
+    /// Declared variants as folded words, longest first, with the term they stand for.
+    variants: Vec<(Vec<String>, String)>,
     dictionary: Dictionary,
 }
 
 impl Normalizer {
-    /// Empty lines are ignored; a later term with the same key overwrites an earlier one.
-    pub fn new(terms: &[String], dictionary: Dictionary) -> Self {
-        let mut map = HashMap::new();
-        for t in terms {
-            let t = t.trim();
-            if !t.is_empty() {
-                map.insert(key(t), t.to_string());
+    /// `entries` are glossary lines (see `parse_entry`). Empty lines are ignored;
+    /// a later term with the same key overwrites an earlier one.
+    pub fn new(entries: &[String], dictionary: Dictionary) -> Self {
+        let mut terms = HashMap::new();
+        let mut loose_terms = HashMap::new();
+        let mut variants = Vec::new();
+        for line in entries {
+            let entry = parse_entry(line);
+            if entry.term.is_empty() {
+                continue;
+            }
+            let k = key(&entry.term);
+            loose_terms.insert(loose(&k), entry.term.clone());
+            terms.insert(k, entry.term.clone());
+            for v in &entry.variants {
+                let words: Vec<String> = v.split_whitespace().map(fold).collect();
+                if !words.is_empty() {
+                    variants.push((words, entry.term.clone()));
+                }
             }
         }
-        Self { terms: map, dictionary }
+        variants.sort_by_key(|(words, _)| std::cmp::Reverse(words.len()));
+        Self { terms, loose_terms, variants, dictionary }
     }
 
     /// Glossary term whose key matches `k`, if close enough for its length.
@@ -171,7 +248,11 @@ impl Normalizer {
         if len < 6 {
             return None; // short words: exact key only
         }
-        let floor = if len < 9 { 0.88 } else { 0.82 };
+        if let Some(t) = self.loose_terms.get(&loose(k)) {
+            return Some(t);
+        }
+        // One edit passes from 7 letters on ("Mahayan" for Mahāyāna); see DECISIONS.md.
+        let floor = if len < 9 { 0.85 } else { 0.82 };
         // Highest score; ties go to the larger key, like Python's max over (score, key).
         let mut best: Option<(f64, &String)> = None;
         for t in self.terms.keys() {
@@ -195,7 +276,7 @@ impl Normalizer {
         let mut out = Vec::with_capacity(words.len());
         let mut i = 0;
         while i < words.len() {
-            match self.try_run(&words[i..]) {
+            match self.try_variant(&words[i..]).or_else(|| self.try_run(&words[i..])) {
                 Some((word, n)) => {
                     out.push(word);
                     i += n;
@@ -269,8 +350,7 @@ impl Normalizer {
             {
                 continue;
             }
-            // Punctuation inside the run (after a non-last word, before a non-first one) blocks it.
-            if n > 1 && parts.iter().enumerate().any(|(j, p)| (j > 0 && !p.0.is_empty()) || (j < n - 1 && !p.2.is_empty())) {
+            if punctuated_inside(&parts) {
                 continue;
             }
             let Some(term) = self.best_term(&key(&cores.concat())) else {
@@ -282,16 +362,27 @@ impl Normalizer {
             if n == 1 && new == original {
                 return Some((run[0].clone(), 1));
             }
-            let first = &run[0];
-            let last = &run[n - 1];
-            let word = Word {
-                text: format!("{}{}{}", parts[0].0, new, parts[n - 1].2),
-                start: first.start,
-                end: last.end,
-                prob: run.iter().map(|w| w.prob).fold(f32::INFINITY, f32::min),
-                heard: first.heard.clone().or(Some(original)),
-            };
-            return Some((word, n));
+            return Some((merged(run, &parts, &new, original), n));
+        }
+        None
+    }
+
+    /// A declared variant heard at the head of `rest`, longest first. Variants are
+    /// the user's own: they apply even to dictionary words, but never across punctuation.
+    fn try_variant(&self, rest: &[Word]) -> Option<(Word, usize)> {
+        for (words, term) in &self.variants {
+            let n = words.len();
+            if rest.len() < n {
+                continue;
+            }
+            let run = &rest[..n];
+            let parts: Vec<(&str, &str, &str)> = run.iter().map(|w| split_affix(&w.text)).collect();
+            if parts.iter().map(|p| fold(p.1)).ne(words.iter().cloned()) || punctuated_inside(&parts) {
+                continue;
+            }
+            let cores: Vec<&str> = parts.iter().map(|p| p.1).collect();
+            let new = capitalised_like(term.clone(), cores[0]);
+            return Some((merged(run, &parts, &new, cores.join(" ")), n));
         }
         None
     }
@@ -300,6 +391,7 @@ impl Normalizer {
 /// build_glossary.fill: keep terms in order (skipping any whose key equals an already kept
 /// term's key), each converted by `ascii_form`, joined with ", ", while
 /// `count_tokens(" " + joined) <= budget`. Stops at the first term that overflows.
+/// Only the term of each entry is prompted, not the variants it is misheard as.
 pub fn build_prompt(
     terms_in_priority_order: &[String],
     budget: usize,
@@ -307,9 +399,10 @@ pub fn build_prompt(
 ) -> String {
     let mut seen: HashSet<String> = HashSet::new();
     let mut joined = String::new();
-    for term in terms_in_priority_order {
+    for line in terms_in_priority_order {
+        let term = &parse_entry(line).term;
         let k = key(term);
-        if seen.contains(&k) {
+        if term.is_empty() || seen.contains(&k) {
             continue;
         }
         let ascii = ascii_form(term);
@@ -387,16 +480,29 @@ mod tests {
     }
 
     #[test]
-    fn should_accept_fuzzy_match_when_score_is_at_or_above_floor() {
-        // 8-char key, 1 edit: 1 - 1/8 = 0.875 < 0.88 -> rejected.
-        let n8 = norm(&["Bodhicit"], &[]);
-        assert_eq!(key("Bodhicit").chars().count(), 8);
-        assert!(n8.best_term("bodhicix").is_none());
-        // 7-char key, 1 edit: 0.857 -> rejected; 9-char key uses the 0.82 floor instead.
-        // 9-char key, 1 edit: 1 - 1/9 = 0.889 -> accepted.
-        let n9 = norm(&["Bodhicitta"], &[]); // key "bodhicita" -> 9 chars
+    fn should_accept_one_edit_when_key_has_seven_letters_or_more() {
+        // 8-char key, 1 edit: 1 - 1/8 = 0.875 >= 0.85 -> accepted ("Mahayan" for Mahāyāna).
+        let n8 = norm(&["Mahāyāna"], &[]);
+        assert_eq!(n8.best_term("mahayan"), Some("Mahāyāna"));
+        // 7-char key, 1 edit: 1 - 1/7 = 0.857 -> accepted.
+        let n7 = norm(&["Rinpoche"], &[]);
+        assert_eq!(key("Rinpoche").chars().count(), 7);
+        assert_eq!(n7.best_term("rinpoca"), Some("Rinpoche"));
+        // 9-char key, 1 edit: 1 - 1/9 = 0.889 -> accepted under the 0.82 floor.
+        let n9 = norm(&["Bodhicitta"], &[]);
         assert_eq!(key("Bodhicitta").chars().count(), 9);
         assert_eq!(n9.best_term("bodhicitx"), Some("Bodhicitta"));
+    }
+
+    #[test]
+    fn should_reject_fuzzy_match_when_key_has_six_letters_or_two_edits() {
+        // 6-char key, 1 edit: 1 - 1/6 = 0.833 < 0.85 -> rejected.
+        let n6 = norm(&["Mipham"], &[]);
+        assert_eq!(key("Mipham").chars().count(), 6);
+        assert!(n6.best_term("miphax").is_none());
+        // 8-char key, 2 edits: 0.75 -> rejected.
+        let n8 = norm(&["Mahāyāna"], &[]);
+        assert!(n8.best_term("mahayxnx").is_none());
     }
 
     #[test]
@@ -491,6 +597,68 @@ mod tests {
         let out = n.normalize_words(vec![w("well-known", 0.0, 1.0)]);
         assert_eq!(out[0].text, "well-known");
         assert!(out[0].heard.is_none());
+    }
+
+    #[test]
+    fn should_split_entry_into_term_and_variants_when_it_has_an_equals_sign() {
+        let e = parse_entry(" Mahāyāna path = Mayan part,  Mayani part , ");
+        assert_eq!(e.term, "Mahāyāna path");
+        assert_eq!(e.variants, vec!["Mayan part", "Mayani part"]);
+        assert!(parse_entry("Rinpoche").variants.is_empty());
+    }
+
+    #[test]
+    fn should_replace_declared_variant_when_its_words_are_heard() {
+        let n = norm(&["Mahāyāna path = Mayan part, Mayani part"], &["mayan", "part", "the"]);
+        let out = n.normalize_words(vec![w("the", 0.0, 0.5), w("Mayan", 0.5, 1.0), w("part,", 1.0, 1.5)]);
+        assert_eq!(texts(&out), vec!["the", "Mahāyāna path,"]);
+        assert_eq!(out[1].start, 0.5);
+        assert_eq!(out[1].end, 1.5);
+        assert_eq!(out[1].heard.as_deref(), Some("Mayan part"));
+    }
+
+    #[test]
+    fn should_replace_variant_even_when_it_is_a_dictionary_word() {
+        let n = norm(&["Mahāyāna = Mayan"], &["mayan"]);
+        let out = n.normalize_words(vec![w("Mayan.", 0.0, 1.0)]);
+        assert_eq!(out[0].text, "Mahāyāna.");
+    }
+
+    #[test]
+    fn should_capitalise_variant_replacement_when_heard_at_sentence_start() {
+        let n = norm(&["saṃsāra = some sorrow"], &["some", "sorrow"]);
+        let out = n.normalize_words(vec![w("Some", 0.0, 0.5), w("sorrow", 0.5, 1.0)]);
+        assert_eq!(texts(&out), vec!["Saṃsāra"]);
+    }
+
+    #[test]
+    fn should_not_match_variant_when_punctuation_splits_it() {
+        let n = norm(&["Mahāyāna path = Mayan part"], &["mayan", "part"]);
+        let out = n.normalize_words(vec![w("Mayan.", 0.0, 0.5), w("Part", 0.5, 1.0)]);
+        assert_eq!(texts(&out), vec!["Mayan.", "Part"]);
+    }
+
+    #[test]
+    fn should_prompt_with_term_only_when_entry_has_variants() {
+        let terms: Vec<String> = vec!["Mahāyāna path = Mayan part".into(), "Śāntideva".into()];
+        assert_eq!(build_prompt(&terms, 1000, |s| s.len()), "Mahayana path, Shantideva");
+    }
+
+    #[test]
+    fn should_match_term_when_speaker_drops_its_h() {
+        let n = norm(&["Mahāyāna"], &[]);
+        let out = n.normalize_words(vec![w("Mayana", 0.0, 1.0)]);
+        assert_eq!(out[0].text, "Mahāyāna");
+        assert_eq!(out[0].heard.as_deref(), Some("Mayana"));
+    }
+
+    #[test]
+    fn should_not_drop_h_when_word_is_in_dictionary_or_short() {
+        // "tangka" equals "Thangka" without its h, but is a dictionary word here;
+        // "Kam" equals "Kham" without its h, but is too short to trust.
+        let n = norm(&["Thangka", "Kham"], &["tangka"]);
+        let out = n.normalize_words(vec![w("tangka", 0.0, 1.0), w("Kam", 1.0, 2.0)]);
+        assert_eq!(texts(&out), vec!["tangka", "Kam"]);
     }
 
     #[test]
