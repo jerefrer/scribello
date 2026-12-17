@@ -124,3 +124,12 @@
 **Revisit if:** A newer speaker model is worth adopting, or the Whisper files on Hugging Face change.
 
 ---
+
+## 2026-12-17 — Carry the glossary prompt into every 30 s window
+**Chosen:** `carry_initial_prompt` defaults to true in the vendored whisper.cpp (whisper-rs 0.16 has no setter), so each of a chunk's two 30 s windows starts from the full glossary. Revises "Glossary carried by chunking" (2026-11-04).
+**Alternatives:** Chunks of at most 30 s (one window each, but cuts would often fall outside silences); listing the glossary in reverse so that its first terms survive the trim; vendoring whisper-rs to add a setter.
+**Why:** A tester reported "Mahāyāna" misheard in a Jigmé Khyentsé Rinpoché teaching. Without the carry, whisper.cpp conditions a chunk's second window on the last 224 tokens of "glossary + first window's text", which drops the glossary's first terms, the most important ones (Mahāyāna is 4th). On that recording (1 h 45, English with French and Tibetan): "Mayana teachings" became Mahāyāna with both models, and with the fast model "from the Maya in a form of view" became "from the Mahāyāna point of view". Speed unchanged (874 s vs 892 s accurate, 551 s vs 539 s fast), one or two fewer loop retries. On 3 h of Padmakara recordings with reference transcripts (12 Jigmé Khyentsé Rinpoché tracks from four retreats, 2023–2026, and 51 min of Pema Wangyal Rinpoché), glossary terms recognised rose from 61.7 % to 67.0 % with the accurate model (Rinpoché alone: 64.9 % to 71.1 %) at an unchanged word error rate (22.9 % vs 22.6 %); with the fast model they moved from 60.0 % to 58.3 %, two terms out of 115, within noise.
+**Trade-offs:** Rolling context from the previous window shrinks to about 43 tokens. Where Whisper invents text over chanting, it may now borrow glossary words ("Śāstra, Sattva, Sattva…" instead of "Satsang with Mooji"). Only 115 term occurrences in the references, and no French reference. `build.rs` of whisper-rs-sys watches only `wrapper.h`: after editing the vendored C++, run `cargo clean -p whisper-rs-sys` (CI builds from scratch).
+**Revisit if:** whisper-rs exposes the flag (then set it in `asr.rs` and drop the patch), or more recordings show glossary words leaking into hallucinated passages.
+
+---

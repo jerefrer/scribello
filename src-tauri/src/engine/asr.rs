@@ -91,6 +91,10 @@ impl Recognizer {
             params.set_temperature(0.4);
             params.set_no_context(true);
         } else if !req.prompt.is_empty() {
+            // Our vendored whisper.cpp carries this prompt into every 30 s window
+            // (`carry_initial_prompt` defaults to true there; whisper-rs has no
+            // setter). Without it, the window after the first keeps only the last
+            // 224 tokens of prompt + text, which drops the glossary's first terms.
             params.set_initial_prompt(req.prompt);
         }
         params.set_progress_callback_safe(move |p: i32| on_progress(p as f32 / 100.0));
