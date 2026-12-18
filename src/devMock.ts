@@ -89,7 +89,7 @@ let settings: Settings = {
   autoUpdate: true,
 };
 let glossary: Glossary = {
-  terms: ["Dvořák", "Janáček", "Martinů", "Antonín", "Smetana", "Bohuslav", "Vltava", "Kubelík", "Brno", "Leoš"],
+  terms: ["Dvořák", "Janáček = Yanachek, Ya natchek", "Martinů", "Antonín", "Smetana", "Bohuslav", "Vltava", "Kubelík", "Brno", "Leoš"],
   usage: { "Dvořák": 41, "Janáček": 12, "Martinů": 9 },
 };
 const setup = new URLSearchParams(location.search).has("setup");

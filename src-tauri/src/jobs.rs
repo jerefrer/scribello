@@ -10,7 +10,7 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
-use crate::engine::glossary::key;
+use crate::engine::glossary::{key, parse_entry};
 use crate::engine::models::Quality;
 use crate::engine::pipeline::{Engine, Event, Options, Paths, Transcript};
 use crate::engine::CANCELLED;
@@ -286,20 +286,28 @@ fn log_event(id: &str, started: Instant, decile: &std::sync::atomic::AtomicU32, 
 }
 
 /// Terms seen most often in past transcripts first, then the user's order.
+/// Usage is keyed by an entry's term, not its whole line, so adding variants keeps it.
 fn prioritised(terms: &[String], usage: &std::collections::HashMap<String, u32>) -> Vec<String> {
     let mut ranked: Vec<(usize, &String)> = terms.iter().enumerate().collect();
-    ranked.sort_by_key(|(i, t)| (std::cmp::Reverse(usage.get(*t).copied().unwrap_or(0)), *i));
+    ranked.sort_by_key(|(i, t)| (std::cmp::Reverse(usage.get(&parse_entry(t).term).copied().unwrap_or(0)), *i));
     ranked.into_iter().map(|(_, t)| t.clone()).collect()
 }
 
 fn count_usage(transcript: &Transcript, glossary: &mut crate::store::Glossary) {
-    let by_key: std::collections::HashMap<String, &String> = glossary.terms.iter().map(|t| (key(t), t)).collect();
+    let by_key: std::collections::HashMap<String, String> = glossary
+        .terms
+        .iter()
+        .map(|t| {
+            let term = parse_entry(t).term;
+            (key(&term), term)
+        })
+        .collect();
     let mut counts: std::collections::HashMap<String, u32> = Default::default();
     for p in &transcript.paragraphs {
         for w in &p.words {
             let core: String = w.text.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
             if let Some(term) = by_key.get(&key(&core)) {
-                *counts.entry((*term).clone()).or_default() += 1;
+                *counts.entry(term.clone()).or_default() += 1;
             }
         }
     }
@@ -352,5 +360,43 @@ mod tests {
 
         // Assert
         assert_eq!(out, vec!["c", "d", "a", "b"]);
+    }
+
+    #[test]
+    fn should_count_entry_with_variants_when_its_term_appears() {
+        // Arrange
+        let word = |text: &str| crate::engine::types::Word { text: text.into(), start: 0.0, end: 1.0, prob: 0.9, heard: None };
+        let transcript = Transcript {
+            language: "en".into(),
+            duration: 2.0,
+            speakers: 1,
+            paragraphs: vec![crate::engine::assemble::Paragraph {
+                speaker: 0,
+                start: 0.0,
+                words: vec![word("the"), word("Mahāyāna,")],
+                skipped_until: None,
+            }],
+        };
+        let entry = "Mahāyāna = Mayana, Mayani".to_string();
+        let mut glossary = crate::store::Glossary { terms: vec![entry.clone()], usage: Default::default() };
+
+        // Act
+        count_usage(&transcript, &mut glossary);
+
+        // Assert: counted under the term, so adding variants later keeps the count.
+        assert_eq!(glossary.usage.get("Mahāyāna"), Some(&1));
+    }
+
+    #[test]
+    fn should_rank_entry_by_its_term_usage_when_it_has_variants() {
+        // Arrange
+        let terms: Vec<String> = vec!["Rinpoche".into(), "Mahāyāna = Mayana".into()];
+        let usage = [("Mahāyāna".to_string(), 3)].into_iter().collect();
+
+        // Act
+        let out = prioritised(&terms, &usage);
+
+        // Assert
+        assert_eq!(out, vec!["Mahāyāna = Mayana", "Rinpoche"]);
     }
 }

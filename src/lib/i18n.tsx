@@ -160,6 +160,9 @@ const fr = {
   "glossary.remove": "Retirer ce terme",
   "glossary.noMatch": "Aucun terme ne correspond.",
   "glossary.editHint": "Double-cliquez sur un terme pour le modifier.",
+  "glossary.variantsHint":
+    "Une erreur revient malgré tout ? Ajoutez ce que Scribello entend après un signe = : Janáček = Yanachek, Ya natchek.",
+  "glossary.heardAs": "entendu : {v}",
 
   "settings.title": "Réglages",
   "settings.about": "À propos",
@@ -369,6 +372,9 @@ const en: Record<Key, string> = {
   "glossary.remove": "Remove this term",
   "glossary.noMatch": "No matching term.",
   "glossary.editHint": "Double-click a term to edit it.",
+  "glossary.variantsHint":
+    "A mistake keeps coming back? Add what Scribello hears after an equals sign: Janáček = Yanachek, Ya natchek.",
+  "glossary.heardAs": "heard as: {v}",
 
   "settings.title": "Settings",
   "settings.about": "About",

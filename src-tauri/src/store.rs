@@ -52,7 +52,8 @@ pub struct Meta {
 pub struct Glossary {
     pub terms: Vec<String>,
     /// How often each term appeared in finished transcripts; frequent terms
-    /// go first in the recognition prompt.
+    /// go first in the recognition prompt. Keyed by the term alone (the part
+    /// of an entry before any "="), so declaring variants keeps the count.
     #[serde(default)]
     pub usage: std::collections::HashMap<String, u32>,
 }
